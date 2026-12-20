@@ -129,7 +129,7 @@ export function PublicLayout() {
           <div className="flex items-center gap-3">
             <LangSwitch />
             <Link to={state ? '/course' : '/auth?mode=login'} className="btn btn-primary !hidden sm:!inline-flex">
-              {state ? t('nav.start') : <><LogIn size={18} aria-hidden />{t('nav.login')}</>}
+              {state ? t(state.user.role ? 'landing.resume' : 'nav.start') : <><LogIn size={18} aria-hidden />{t('nav.login')}</>}
             </Link>
           </div>
         </div>

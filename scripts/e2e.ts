@@ -93,6 +93,7 @@ async function register(page: Page, login: string, name: string, lang: Lang) {
   await page.goto(`${BASE}/`);
   await page.getByRole('link', { name: d.landing.resume }).waitFor();
   check(!(await page.getByRole('button', { name: d.landing.startCourse }).count()), 'на главной остался выбор роли');
+  check(!(await page.getByRole('link', { name: d.nav.start }).count()), 'в шапке осталось «Начать обучение»');
   await shot(page, `${lang}-home-signed`);
   await responsive(page, `${lang}-home-signed`);
   await page.getByRole('link', { name: d.landing.resume }).click();
