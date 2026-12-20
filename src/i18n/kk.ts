@@ -16,6 +16,7 @@ export const kk: Dictionary = {
   roles: { competitor: 'Конкурсант', expert: 'Сарапшы' },
   courseOf: { competitor: 'Конкурсант курсы', expert: 'Сарапшы курсы' },
   landing: {
+    resume: 'Оқуды жалғастыру',
     title1: 'Шеберлікке', title2: 'бастар жол',
     lead: 'Конкурсанттар мен сарапшыларды WorldSkills Kazakhstan {{year}} чемпионатына дайындау.',
     heroAlt: 'Таулар аясындағы кәсіптік білім студенттері',
@@ -55,6 +56,9 @@ export const kk: Dictionary = {
     achievements: 'Жетістіктер',
   },
   lesson: {
+    quizLocked: 'Тест әзірге жабық',
+    quizLockedText: 'Алдымен осы сабақтың тапсырмаларын орындаңыз.',
+    taskDone: 'орындалды',
     tabs: { intro: 'Бастысы', material: 'Материал', scenario: 'Жағдай', cards: 'Карточкалар', match: 'Жұптар', timeline: 'Реттілік', quiz: 'Тест' },
     sections: 'Сабақ бөліктері',
     step: '{{total}} қадамның {{n}}-і',

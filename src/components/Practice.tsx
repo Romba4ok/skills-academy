@@ -1,13 +1,15 @@
 /** Тренировочные задания урока: вопрос после шага, ситуация с выбором и интерактив. */
 import { motion } from 'motion/react';
 import { Check, ChevronRight, Puzzle, RotateCcw, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CHOICES } from '../data/practice/choices';
 import { INTERACTIVES } from '../data/practice/interactives';
 import { STEP_QUESTIONS } from '../data/practice/steps';
 import type { Interactive, Pair } from '../data/practice/types';
 import { useLang } from '../i18n';
+import { useSaved } from '../lib/saved';
+import { useStore } from '../lib/store';
 
 /** Выбор строки по текущему языку. */
 function usePair() {
@@ -26,6 +28,23 @@ function shuffled(length: number): number[] {
   return order;
 }
 
+/** Ключ, под которым браузер помнит выбор ученика в этом уроке. */
+function useAnswerKey(lessonId: string, name: string) {
+  const { state } = useStore();
+  return `sa_a:${state?.user.id}:${lessonId}:${name}`;
+}
+
+interface Choice {
+  order: number[];
+  picked: number | null;
+}
+
+/** Порядок вариантов и выбранный из трёх. */
+function useChoice(key: string) {
+  const [saved, setSaved] = useSaved<Choice>(key, () => ({ order: shuffled(3), picked: null }), (v) => v.order?.length === 3);
+  return [saved.order, saved.picked, (picked: number) => setSaved((v) => ({ ...v, picked }))] as const;
+}
+
 const SHAKE = { x: [0, -9, 9, -5, 5, 0] };
 const tone = (state: 'right' | 'wrong' | 'idle') =>
   state === 'right' ? 'border-teal bg-[#dcf7f3]' : state === 'wrong' ? 'border-[#e5675a] bg-[#ffe9e6]' : 'border-line bg-white hover:border-brand/50';
@@ -34,14 +53,13 @@ export function StepCheck({ lessonId, step }: { lessonId: string; step: number }
   const { t } = useTranslation();
   const { lang } = useLang();
   const item = STEP_QUESTIONS[lessonId]?.[step];
-  const [order] = useState(() => shuffled(3));
-  const [picked, setPicked] = useState<number | null>(null);
+  const [order, picked, setPicked] = useChoice(useAnswerKey(lessonId, `step${step}`));
   if (!item) return null;
   const [question, ...rest] = item[lang === 'kk' ? 1 : 0];
   const why = rest[3]!;
 
   return (
-    <motion.div data-step-check animate={picked !== null && picked !== 0 ? SHAKE : { x: 0 }} className="mt-6 max-w-4xl rounded-2xl bg-gradient-to-br from-[#eeebff] to-[#f6f5ff] p-4 sm:p-5">
+    <motion.div data-step-check initial={false} animate={picked !== null && picked !== 0 ? SHAKE : { x: 0 }} className="mt-6 max-w-4xl rounded-2xl bg-gradient-to-br from-[#eeebff] to-[#f6f5ff] p-4 sm:p-5">
       <p className="text-xs font-bold uppercase tracking-wide text-[#4b3bbd]">{t('practice.check')}</p>
       <p className="mt-1 text-lg font-bold">{question}</p>
       <div className="mt-3 space-y-2">
@@ -64,12 +82,11 @@ export function StepCheck({ lessonId, step }: { lessonId: string; step: number }
   );
 }
 
-export function ScenarioChoices({ lessonId, explanation }: { lessonId: string; explanation: React.ReactNode }) {
+export function ScenarioChoices({ lessonId, explanation, onDone }: { lessonId: string; explanation: React.ReactNode; onDone: () => void }) {
   const { t } = useTranslation();
   const pick = usePair();
   const choices = CHOICES[lessonId] ?? [];
-  const [order] = useState(() => shuffled(3));
-  const [picked, setPicked] = useState<number | null>(null);
+  const [order, picked, setPicked] = useChoice(useAnswerKey(lessonId, 'scenario'));
 
   return (
     <div data-scenario>
@@ -80,7 +97,7 @@ export function ScenarioChoices({ lessonId, explanation }: { lessonId: string; e
           if (!choice) return null;
           const state = picked !== i ? 'idle' : i === 0 ? 'right' : 'wrong';
           return (
-            <button key={i} type="button" data-right={i === 0 || undefined} aria-pressed={picked === i} onClick={() => setPicked(i)} className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border-2 px-4 py-2.5 text-left ${tone(state)}`}>
+            <button key={i} type="button" data-right={i === 0 || undefined} aria-pressed={picked === i} onClick={() => { setPicked(i); if (i === 0) onDone(); }} className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border-2 px-4 py-2.5 text-left ${tone(state)}`}>
               <span className="min-w-0 flex-1">{pick(choice[0])}</span>
               {state === 'right' && <Check className="shrink-0 text-teal-ink" aria-label={t('lesson.correct')} />}
               {state === 'wrong' && <X className="shrink-0 text-[#a3261b]" aria-label={t('lesson.wrong')} />}
@@ -100,10 +117,11 @@ export function ScenarioChoices({ lessonId, explanation }: { lessonId: string; e
   );
 }
 
-export function LessonInteractive({ lessonId }: { lessonId: string }) {
+export function LessonInteractive({ lessonId, onDone }: { lessonId: string; onDone: () => void }) {
   const { t } = useTranslation();
   const data = INTERACTIVES[lessonId];
   const [round, setRound] = useState(0);
+  const key = useAnswerKey(lessonId, 'game');
   if (!data) return null;
   return (
     <section data-interactive={data.type} className="rounded-3xl bg-gradient-to-br from-[#dcf5f2] to-[#eef6ff] p-5 shadow-card sm:p-7">
@@ -115,22 +133,24 @@ export function LessonInteractive({ lessonId }: { lessonId: string }) {
           </h2>
           <p className="text-muted">{t(`practice.${data.type}Hint`)} {t('practice.note')}</p>
         </div>
-        <button type="button" className="btn btn-ghost !min-h-10 !py-2" onClick={() => setRound((n) => n + 1)}>
+        <button type="button" className="btn btn-ghost !min-h-10 !py-2" onClick={() => { localStorage.removeItem(key); setRound((n) => n + 1); }}>
           <RotateCcw size={17} aria-hidden />{t('practice.again')}
         </button>
       </div>
-      <Game key={`${lessonId}:${round}`} data={data} />
+      <Game key={`${lessonId}:${round}`} data={data} storageKey={key} onDone={onDone} />
     </section>
   );
 }
 
-function Game({ data }: { data: Interactive }) {
-  if (data.type === 'cards') return <Cards items={data.items} />;
-  if (data.type === 'match') return <Match pairs={data.pairs} />;
-  return <Timeline events={data.events} />;
+function Game({ data, ...rest }: { data: Interactive; storageKey: string; onDone: () => void }) {
+  if (data.type === 'cards') return <Cards items={data.items} {...rest} />;
+  if (data.type === 'match') return <Match pairs={data.pairs} {...rest} />;
+  return <Timeline events={data.events} {...rest} />;
 }
 
-function Done({ text }: { text: string }) {
+/** Итог задания: появляется, когда оно пройдено до конца. */
+function Done({ text, onDone }: { text: string; onDone: () => void }) {
+  useEffect(() => onDone(), [onDone]);
   return (
     <motion.p data-done initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="mt-4 rounded-2xl bg-[#c9f2ec] p-4 text-lg font-bold text-[#04504c]">
       {text}
@@ -138,20 +158,21 @@ function Done({ text }: { text: string }) {
   );
 }
 
-function Cards({ items }: { items: Extract<Interactive, { type: 'cards' }>['items'] }) {
+function Cards({ items, storageKey, onDone }: { items: Extract<Interactive, { type: 'cards' }>['items']; storageKey: string; onDone: () => void }) {
   const { t } = useTranslation();
   const pick = usePair();
-  const [order] = useState(() => shuffled(items.length));
-  const [index, setIndex] = useState(0);
-  const [answer, setAnswer] = useState<boolean | null>(null);
-  const [score, setScore] = useState(0);
+  const [run, setRun] = useSaved(
+    storageKey,
+    () => ({ order: shuffled(items.length), index: 0, answer: null as boolean | null, score: 0 }),
+    (v) => v.order?.length === items.length,
+  );
+  const { order, index, answer, score } = run;
   const item = items[order[index]!];
 
-  if (!item) return <div aria-live="polite"><Done text={t('practice.score', { correct: score, total: items.length })} /></div>;
+  if (!item) return <div aria-live="polite"><Done text={t('practice.score', { correct: score, total: items.length })} onDone={onDone} /></div>;
   const right = answer === item.allowed;
   const choose = (value: boolean) => {
-    setAnswer(value);
-    if (value === item.allowed) setScore((n) => n + 1);
+    setRun((r) => ({ ...r, answer: value, score: r.score + (value === item.allowed ? 1 : 0) }));
   };
 
   return (
@@ -174,7 +195,7 @@ function Cards({ items }: { items: Extract<Interactive, { type: 'cards' }>['item
               <strong>{t(right ? 'lesson.correct' : 'lesson.wrong')}: {t(item.allowed ? 'practice.allowed' : 'practice.violation')}. </strong>
               {pick(item.why)}
             </p>
-            <button type="button" className="btn btn-primary mt-3" onClick={() => { setIndex((n) => n + 1); setAnswer(null); }}>
+            <button type="button" className="btn btn-primary mt-3" onClick={() => setRun((r) => ({ ...r, index: r.index + 1, answer: null }))}>
               {t('practice.nextCard')}<ChevronRight size={18} aria-hidden />
             </button>
           </div>
@@ -224,19 +245,23 @@ function useLinks(solved: number[]) {
   return { ref, links };
 }
 
-function Match({ pairs }: { pairs: [Pair, Pair][] }) {
+function Match({ pairs, storageKey, onDone }: { pairs: [Pair, Pair][]; storageKey: string; onDone: () => void }) {
   const { t } = useTranslation();
   const pick = usePair();
-  const [rightOrder] = useState(() => shuffled(pairs.length));
+  const [run, setRun] = useSaved(
+    storageKey,
+    () => ({ order: shuffled(pairs.length), solved: [] as number[] }),
+    (v) => v.order?.length === pairs.length,
+  );
+  const { order: rightOrder, solved } = run;
   const [selected, setSelected] = useState<number | null>(null);
-  const [solved, setSolved] = useState<number[]>([]);
   const [miss, setMiss] = useState<number | null>(null);
   const { ref, links } = useLinks(solved);
 
   const answer = (i: number) => {
     if (selected === null) return;
     if (i === selected) {
-      setSolved((s) => [...s, i]);
+      setRun((r) => ({ ...r, solved: [...r.solved, i] }));
       setSelected(null);
       setMiss(null);
     } else setMiss(i);
@@ -294,21 +319,25 @@ function Match({ pairs }: { pairs: [Pair, Pair][] }) {
         </svg>
       </div>
       <p aria-live="polite" className="mt-3 font-semibold">{miss !== null ? t('practice.tryAgain') : ''}</p>
-      {solved.length === pairs.length && <Done text={t('practice.matched')} />}
+      {solved.length === pairs.length && <Done text={t('practice.matched')} onDone={onDone} />}
     </div>
   );
 }
 
-function Timeline({ events }: { events: [Pair, Pair][] }) {
+function Timeline({ events, storageKey, onDone }: { events: [Pair, Pair][]; storageKey: string; onDone: () => void }) {
   const { t } = useTranslation();
   const pick = usePair();
-  const [order] = useState(() => shuffled(events.length));
-  const [placed, setPlaced] = useState(0);
+  const [run, setRun] = useSaved(
+    storageKey,
+    () => ({ order: shuffled(events.length), placed: 0 }),
+    (v) => v.order?.length === events.length,
+  );
+  const { order, placed } = run;
   const [miss, setMiss] = useState<number | null>(null);
 
   const choose = (i: number) => {
     if (i === placed) {
-      setPlaced((n) => n + 1);
+      setRun((r) => ({ ...r, placed: r.placed + 1 }));
       setMiss(null);
     } else setMiss(i);
   };
@@ -336,7 +365,7 @@ function Timeline({ events }: { events: [Pair, Pair][] }) {
           <p aria-live="polite" className="mt-3 font-semibold">{miss !== null ? t('practice.tryAgain') : ''}</p>
         </>
       ) : (
-        <Done text={t('practice.ordered')} />
+        <Done text={t('practice.ordered')} onDone={onDone} />
       )}
     </div>
   );

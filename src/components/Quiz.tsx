@@ -7,30 +7,45 @@ import { LESSON_PASS_RATIO } from '../../shared/config';
 import type { ApiErrorCode, Question, QuizResult, Role } from '../../shared/types';
 import { useLang } from '../i18n';
 import { api, errorCode } from '../lib/api';
+import { useSaved } from '../lib/saved';
 import { useStore } from '../lib/store';
 import { ErrorState, Loading, RefChip } from './ui';
+
+/** Что ученик отметил и что ответил сервер. Порядок вариантов тоже: сервер каждый раз их перемешивает. */
+interface Saved {
+  order: Record<string, string[]>;
+  answers: Record<string, string>;
+  result: QuizResult | null;
+}
+
+const EMPTY: Saved = { order: {}, answers: {}, result: null };
 
 export function Quiz({ role, lessonId }: { role: Role; lessonId: string }) {
   const { t } = useTranslation();
   const { pick } = useLang();
-  const { apply } = useStore();
+  const { state, apply } = useStore();
   const [questions, setQuestions] = useState<Question[] | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<QuizResult | null>(null);
+  const [saved, setSaved] = useSaved<Saved>(`sa_a:${state?.user.id}:${lessonId}:quiz`, () => EMPTY, (v) => Boolean(v.order && v.answers));
+  const { answers, result } = saved;
   const [error, setError] = useState<ApiErrorCode | null>(null);
   const [busy, setBusy] = useState(false);
   const top = useRef<HTMLElement>(null);
 
   const load = useCallback(async () => {
     setError(null);
-    setResult(null);
-    setAnswers({});
     try {
-      setQuestions(await api.quiz(role, lessonId));
+      const list = await api.quiz(role, lessonId);
+      // сохранённое годится, только пока вопросы и варианты те же
+      setSaved((v) =>
+        list.every((q) => q.options.every((o) => v.order[q.id]?.includes(o.id)))
+          ? v
+          : { ...EMPTY, order: Object.fromEntries(list.map((q) => [q.id, q.options.map((o) => o.id)])) },
+      );
+      setQuestions(list);
     } catch (e) {
       setError(errorCode(e));
     }
-  }, [role, lessonId]);
+  }, [role, lessonId, setSaved]);
 
   useEffect(() => void load(), [load]);
 
@@ -39,7 +54,7 @@ export function Quiz({ role, lessonId }: { role: Role; lessonId: string }) {
     setError(null);
     try {
       const out = await api.checkQuiz(role, lessonId, answers);
-      setResult(out.result);
+      setSaved((v) => ({ ...v, result: out.result }));
       apply(out.state);
     } catch (e) {
       setError(errorCode(e));
@@ -70,14 +85,14 @@ export function Quiz({ role, lessonId }: { role: Role; lessonId: string }) {
               <motion.fieldset animate={review && !right ? { x: [0, -9, 9, -5, 5, 0] } : { x: 0 }} transition={{ duration: 0.45 }} disabled={Boolean(result)}>
                 <legend className="mb-3 text-lg font-bold">{n + 1}. {pick(q.text)}</legend>
                 <div className="space-y-2">
-                  {q.options.map((o) => {
+                  {[...q.options].sort((a, b) => (saved.order[q.id]?.indexOf(a.id) ?? 0) - (saved.order[q.id]?.indexOf(b.id) ?? 0)).map((o) => {
                     const chosen = answers[q.id] === o.id;
                     const isCorrect = review?.correctId === o.id;
                     const isWrong = review && chosen && !isCorrect;
                     const tone = isCorrect ? 'border-teal bg-[#dcf7f3]' : isWrong ? 'border-[#e5675a] bg-[#ffe9e6]' : chosen ? 'border-brand bg-white' : 'border-transparent bg-white/80';
                     return (
                       <label key={o.id} className={`flex min-h-12 items-center gap-3 rounded-2xl border-2 px-4 py-2.5 ${tone} ${result ? '' : 'cursor-pointer hover:border-brand/50'}`}>
-                        <input type="radio" name={q.id} className="size-4 shrink-0 accent-[#2458e8]" checked={chosen} onChange={() => setAnswers((a) => ({ ...a, [q.id]: o.id }))} />
+                        <input type="radio" name={q.id} className="size-4 shrink-0 accent-[#2458e8]" checked={chosen} onChange={() => setSaved((v) => ({ ...v, answers: { ...v.answers, [q.id]: o.id } }))} />
                         <span className="min-w-0 flex-1">{pick(o.text)}</span>
                         {isCorrect && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring' }}><Check className="text-teal-ink" aria-label={t('lesson.correct')} /></motion.span>}
                         {isWrong && <X className="text-[#a3261b]" aria-label={t('lesson.wrong')} />}
@@ -108,7 +123,7 @@ export function Quiz({ role, lessonId }: { role: Role; lessonId: string }) {
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
         {result ? (
-          <button type="button" className="btn btn-ghost" onClick={() => void load().then(() => top.current?.scrollIntoView({ behavior: 'smooth' }))}>{t('lesson.again')}</button>
+          <button type="button" className="btn btn-ghost" onClick={() => { setSaved(EMPTY); void load().then(() => top.current?.scrollIntoView({ behavior: 'smooth' })); }}>{t('lesson.again')}</button>
         ) : (
           <>
             <button type="button" className="btn btn-primary" disabled={!complete || busy} onClick={() => void check()}>{t('lesson.check')}</button>

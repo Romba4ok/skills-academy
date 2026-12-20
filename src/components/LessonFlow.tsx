@@ -4,8 +4,8 @@
  * поэтому ответы не теряются, если вернуться перечитать материал.
  */
 import { motion } from 'motion/react';
-import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Lightbulb, Puzzle, Wrench } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, Lightbulb, Lock, Puzzle, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { LESSON_MATERIAL, insidePoint } from '../../shared/content/material';
@@ -57,6 +57,18 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
     return done && saved === total - 1 ? 0 : saved;
   });
   const [all, setAll] = useState(false);
+
+  // что из заданий урока уже выполнено; от этого зависит, открыт ли тест
+  const practiceKey = `sa_practice:${state?.user.id}:${lesson.id}`;
+  const [practice, setPractice] = useState<string[]>(() => localStorage.getItem(practiceKey)?.split(',') ?? []);
+  const finish = useCallback((name: 'scenario' | 'task') => setPractice((list) => (list.includes(name) ? list : [...list, name])), []);
+  const finishScenario = useCallback(() => finish('scenario'), [finish]);
+  const finishTask = useCallback(() => finish('task'), [finish]);
+  useEffect(() => {
+    if (practice.length) localStorage.setItem(practiceKey, practice.join(','));
+  }, [practiceKey, practice]);
+  const passed = { scenario: practice.includes('scenario'), task: practice.includes('task') };
+  const quizOpen = done || (passed.scenario && passed.task);
   const [jump, setJump] = useState<{ point: string | null } | null>(null);
   const top = useRef<HTMLDivElement>(null);
 
@@ -113,7 +125,12 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
     <div ref={top} data-lesson className="scroll-mt-20 space-y-4">
       <div>
         <nav aria-label={t('lesson.sections')} className="flex flex-wrap gap-1.5 sm:gap-2">
-          {sections.map(({ key, icon: Icon, first }, i) => (
+          {sections.map(({ key, icon, first }, i) => {
+            const solved = key === 'scenario' ? passed.scenario || done : key === task ? passed.task || done : null;
+            const Icon = key === 'quiz' && !quizOpen ? Lock : solved ? Check : icon;
+            // у заданий цвет говорит о выполнении, у остальных разделов — о том, что они позади
+            const green = solved ?? i < section;
+            return (
             <button
               key={i}
               type="button"
@@ -121,13 +138,14 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
               aria-current={i === section ? 'step' : undefined}
               onClick={() => go(first)}
               className={`flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl px-2 text-[13px] font-bold sm:px-3 sm:text-sm transition-colors ${
-                i === section ? 'bg-brand-strong text-white shadow-btn' : i < section ? 'bg-[#c9f2ec] text-teal-ink' : 'bg-white text-ink shadow-card hover:bg-[#eef3ff]'
+                i === section ? 'bg-brand-strong text-white shadow-btn' : green ? 'bg-[#c9f2ec] text-teal-ink' : 'bg-white text-ink shadow-card hover:bg-[#eef3ff]'
               }`}
             >
-              <Icon size={17} className="shrink-0 max-sm:hidden" aria-hidden />
+              <Icon size={17} className={`shrink-0 ${key === 'quiz' && !quizOpen ? '' : 'max-sm:hidden'}`} aria-hidden />
               {t(`lesson.tabs.${key}`)}
             </button>
-          ))}
+            );
+          })}
         </nav>
         <div className="mt-3 flex items-center gap-4">
           <div className="flex-1">
@@ -212,15 +230,36 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
       <div hidden={current !== 'scenario'} className="card bg-gradient-to-br from-white to-[#e6f9f6] p-6 sm:p-8">
         <h2 className="mb-3 flex items-center gap-2 text-2xl font-extrabold"><CircleAlert className="shrink-0 text-teal-ink" aria-hidden />{t('lesson.scenario')}</h2>
         <p className="text-lg leading-relaxed">{pick(lesson.scenario).situation}</p>
-        <ScenarioChoices lessonId={lesson.id} explanation={<RichPoint text={pick(lesson.scenario).action} />} />
+        <ScenarioChoices lessonId={lesson.id} explanation={<RichPoint text={pick(lesson.scenario).action} />} onDone={finishScenario} />
       </div>
 
       <div hidden={current !== task}>
-        <LessonInteractive lessonId={lesson.id} />
+        <LessonInteractive lessonId={lesson.id} onDone={finishTask} />
       </div>
 
       <div hidden={current !== 'quiz'}>
-        <Quiz role={role} lessonId={lesson.id} />
+        {quizOpen ? (
+          <Quiz role={role} lessonId={lesson.id} />
+        ) : (
+          <section data-quiz-locked className="card mx-auto flex max-w-xl flex-col items-center gap-3 p-6 text-center sm:p-8">
+            <Lock size={38} className="text-muted" aria-hidden />
+            <h2 className="text-2xl font-extrabold">{t('lesson.quizLocked')}</h2>
+            <p className="text-muted">{t('lesson.quizLockedText')}</p>
+            <ul className="mt-2 w-full space-y-2 text-left">
+              {([['scenario', passed.scenario, t('lesson.scenario'), sections[2].first], ['task', passed.task, t(`practice.${task}`), sections[3].first]] as const).map(
+                ([name, ready, label, first]) => (
+                  <li key={name}>
+                    <button type="button" data-todo={name} disabled={ready} onClick={() => go(first)} className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border-2 px-4 py-2.5 font-bold ${ready ? 'border-teal bg-[#dcf7f3] text-teal-ink' : 'border-line bg-white hover:border-brand/50'}`}>
+                      {ready ? <Check className="shrink-0" aria-hidden /> : <ChevronRight className="shrink-0 text-brand" aria-hidden />}
+                      <span className="min-w-0 flex-1 text-left">{label}</span>
+                      {ready && <span className="text-sm">{t('lesson.taskDone')}</span>}
+                    </button>
+                  </li>
+                ),
+              )}
+            </ul>
+          </section>
+        )}
       </div>
 
       <div className="flex flex-wrap justify-between gap-3">

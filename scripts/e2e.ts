@@ -89,6 +89,14 @@ async function register(page: Page, login: string, name: string, lang: Lang) {
   await page.locator('input[name=password]').fill('correct-horse-1');
   await page.getByRole('button', { name: d.auth.submitRegister }).click();
   await page.getByRole('heading', { name: d.course.title }).waitFor();
+  // роль выбрана: на главной «Продолжить обучение» и без карточек выбора
+  await page.goto(`${BASE}/`);
+  await page.getByRole('link', { name: d.landing.resume }).waitFor();
+  check(!(await page.getByRole('button', { name: d.landing.startCourse }).count()), 'на главной остался выбор роли');
+  await shot(page, `${lang}-home-signed`);
+  await responsive(page, `${lang}-home-signed`);
+  await page.getByRole('link', { name: d.landing.resume }).click();
+  await page.getByRole('heading', { name: d.course.title }).waitFor();
 }
 
 const matchShot = new Set<Lang>();
@@ -192,12 +200,25 @@ async function lessons(page: Page, role: Role, lang: Lang) {
       }
       await next.click();
     }
+    // пока ситуация и задание не выполнены, тест закрыт
+    const locked = async (left: number, when: string) => {
+      await flow.locator('[data-tab="quiz"]').click();
+      await flow.locator('[data-quiz-locked]').waitFor();
+      check((await flow.locator('fieldset').count()) === 0, `тест доступен ${when}: ${id}`);
+      check((await flow.locator('[data-todo]:enabled').count()) === left, `неверный список невыполненного ${when}: ${id}`);
+      await flow.locator('[data-todo="scenario"], [data-todo="task"]').and(flow.locator(':enabled')).first().click();
+    };
+    if (n === 0) await locked(2, 'без заданий');
     const scenario = flow.locator('[data-scenario]');
     await scenario.locator('button:not([data-right])').first().click();
     check((await scenario.innerText()).includes(d.practice.outcome), `нет последствий выбора: ${id}`);
     await scenario.locator('button[data-right]').click();
     check((await scenario.innerText()).includes(d.lesson.action), `нет разбора правильного действия: ${id}`);
     if (n === 0) await shot(page, `${lang}-lesson-scenario`);
+    if (n === 0) {
+      await locked(1, 'без интерактива');
+      await flow.locator('[data-tab="scenario"]').click();
+    }
     await next.click();
     await playInteractive(page, id, lang);
     if (n === 0) {
@@ -224,6 +245,18 @@ async function lessons(page: Page, role: Role, lang: Lang) {
     if (n === 0) {
       await shot(page, `${lang}-lesson`);
       await responsive(page, `${lang}-lesson`);
+      const marked = () => flow.locator('fieldset input:checked').evaluateAll((inputs) => inputs.map((i) => i.closest('label')!.textContent).join('|'));
+      const before = await marked();
+      await page.reload();
+      await flow.locator('[data-tab="material"]').click();
+      check((await material.locator('[data-step-check]:visible [aria-pressed="true"]').count()) === 1, 'не запомнен ответ в материале');
+      await flow.locator('[data-tab="scenario"]').click();
+      check((await flow.locator('[data-scenario] [aria-pressed="true"]').count()) === 1, 'не запомнен выбор в ситуации');
+      await flow.locator('[data-tab="scenario"] + button').click();
+      check((await flow.locator('[data-interactive] [data-done]').count()) === 1, 'не запомнен интерактив');
+      await flow.locator('[data-tab="quiz"]').click();
+      await page.getByText(d.lesson.passed.split('!')[0]!).waitFor();
+      check((await marked()) === before && before.split('|').length === 3, 'не запомнены ответы теста');
     }
     if (n === 2) {
       await page.goto(`${BASE}/course`);

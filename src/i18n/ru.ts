@@ -14,6 +14,7 @@ export const ru = {
   roles: { competitor: 'Конкурсант', expert: 'Эксперт' },
   courseOf: { competitor: 'Курс конкурсанта', expert: 'Курс эксперта' },
   landing: {
+    resume: 'Продолжить обучение',
     title1: 'Твой путь к', title2: 'мастерству',
     lead: 'Подготовка к WorldSkills Kazakhstan {{year}} для конкурсантов и экспертов.',
     heroAlt: 'Студенты профессионального образования на фоне гор',
@@ -53,6 +54,9 @@ export const ru = {
     achievements: 'Достижения',
   },
   lesson: {
+    quizLocked: 'Тест пока закрыт',
+    quizLockedText: 'Сначала выполните задания этого урока.',
+    taskDone: 'выполнено',
     tabs: { intro: 'Главное', material: 'Материал', scenario: 'Ситуация', cards: 'Карточки', match: 'Пары', timeline: 'Порядок', quiz: 'Тест' },
     sections: 'Части урока',
     step: 'Шаг {{n}} из {{total}}',

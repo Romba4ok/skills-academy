@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { RULES_EDITION, seasonYear } from '../../shared/config';
 import { RoleCards } from '../components/RoleCards';
 import { Reveal } from '../components/ui';
+import { useStore } from '../lib/store';
 
 const PATH = [
   { key: 'pathLearn', icon: GraduationCap, tint: 'bg-[#c4efec] text-teal-ink' },
@@ -14,6 +15,9 @@ const PATH = [
 
 export default function Landing() {
   const { t } = useTranslation();
+  const { state } = useStore();
+  // роль уже выбрана — предлагать её заново не нужно (сменить можно в профиле)
+  const chosen = Boolean(state?.user.role);
   const reduced = useReducedMotion();
   const { scrollY } = useScroll();
   const shift = useTransform(scrollY, [0, 500], [0, reduced ? 0 : 36]);
@@ -42,17 +46,19 @@ export default function Landing() {
           </Reveal>
           <Reveal delay={0.2}>
             <Link to="/course" className="btn btn-primary !px-7 text-lg">
-              {t('nav.start')}
+              {t(chosen ? 'landing.resume' : 'nav.start')}
               <ArrowRight aria-hidden />
             </Link>
           </Reveal>
         </div>
       </section>
 
-      <Reveal delay={0.25} className="mt-10">
-        <h2 className="mb-5 text-3xl font-extrabold sm:text-4xl">{t('landing.choose')}</h2>
-        <RoleCards />
-      </Reveal>
+      {!chosen && (
+        <Reveal delay={0.25} className="mt-10">
+          <h2 className="mb-5 text-3xl font-extrabold sm:text-4xl">{t('landing.choose')}</h2>
+          <RoleCards />
+        </Reveal>
+      )}
 
       <Reveal delay={0.35}>
         <ol className="mt-6 flex flex-col items-start gap-4 rounded-3xl bg-[#e6eeff] p-5 sm:flex-row sm:items-center sm:justify-around">
