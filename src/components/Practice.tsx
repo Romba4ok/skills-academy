@@ -49,11 +49,14 @@ const SHAKE = { x: [0, -9, 9, -5, 5, 0] };
 const tone = (state: 'right' | 'wrong' | 'idle') =>
   state === 'right' ? 'border-teal bg-[#dcf7f3]' : state === 'wrong' ? 'border-[#e5675a] bg-[#ffe9e6]' : 'border-line bg-white hover:border-brand/50';
 
-export function StepCheck({ lessonId, step }: { lessonId: string; step: number }) {
+export function StepCheck({ lessonId, step, onDone }: { lessonId: string; step: number; onDone: (name: string) => void }) {
   const { t } = useTranslation();
   const { lang } = useLang();
   const item = STEP_QUESTIONS[lessonId]?.[step];
   const [order, picked, setPicked] = useChoice(useAnswerKey(lessonId, `step${step}`));
+  useEffect(() => {
+    if (picked === 0) onDone(`s${step}`);
+  }, [picked, step, onDone]);
   if (!item) return null;
   const [question, ...rest] = item[lang === 'kk' ? 1 : 0];
   const why = rest[3]!;

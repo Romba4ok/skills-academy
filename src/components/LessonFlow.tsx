@@ -11,6 +11,7 @@ import { Link } from 'react-router';
 import { LESSON_MATERIAL, insidePoint } from '../../shared/content/material';
 import type { Lesson, Role } from '../../shared/types';
 import { INTERACTIVES } from '../data/practice/interactives';
+import { STEP_QUESTIONS } from '../data/practice/steps';
 import { useLang } from '../i18n';
 import { materialSteps, parseTranslation, type Block } from '../lib/material';
 import { useStore } from '../lib/store';
@@ -58,24 +59,36 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
   });
   const [all, setAll] = useState(false);
 
-  // что из заданий урока уже выполнено; от этого зависит, открыт ли тест
+  // что в уроке уже выполнено: следующий этап открывается только после предыдущего
   const practiceKey = `sa_practice:${state?.user.id}:${lesson.id}`;
   const [practice, setPractice] = useState<string[]>(() => localStorage.getItem(practiceKey)?.split(',') ?? []);
-  const finish = useCallback((name: 'scenario' | 'task') => setPractice((list) => (list.includes(name) ? list : [...list, name])), []);
+  const finish = useCallback((name: string) => setPractice((list) => (list.includes(name) ? list : [...list, name])), []);
   const finishScenario = useCallback(() => finish('scenario'), [finish]);
   const finishTask = useCallback(() => finish('task'), [finish]);
   useEffect(() => {
     if (practice.length) localStorage.setItem(practiceKey, practice.join(','));
   }, [practiceKey, practice]);
   const passed = { scenario: practice.includes('scenario'), task: practice.includes('task') };
-  const quizOpen = done || (passed.scenario && passed.task);
+  const answered = steps.map((_, i) => !STEP_QUESTIONS[lesson.id]?.[i] || practice.includes(`s${i}`));
+  const materialDone = done || answered.every(Boolean);
+
+  /** Выполнено ли то, без чего с этого экрана нельзя идти дальше. */
+  const cleared = (index: number) => {
+    if (done || index === 0) return true;
+    if (index <= steps.length) return answered[index - 1]!;
+    return index === steps.length + 1 ? passed.scenario : passed.task;
+  };
+  // самый дальний открытый экран: первый невыполненный
+  let limit = 0;
+  while (limit < total - 1 && cleared(limit)) limit++;
   const [jump, setJump] = useState<{ point: string | null } | null>(null);
   const top = useRef<HTMLDivElement>(null);
 
-  const section = sections.reduce((found, s, i) => (screen >= s.first ? i : found), 0);
+  const at = Math.min(screen, limit);
+  const section = sections.reduce((found, s, i) => (at >= s.first ? i : found), 0);
   const current = sections[section]!.key;
   const reading = current === 'material';
-  const step = reading ? screen - 1 : 0;
+  const step = reading ? at - 1 : 0;
 
   useEffect(() => localStorage.setItem(storageKey, String(screen)), [storageKey, screen]);
 
@@ -95,20 +108,20 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
       const index = exact >= 0 ? exact : steps.findIndex((s) => s.some((b) => insidePoint(b.point, point)));
       if (index < 0) return;
       event.preventDefault();
-      setScreen(1 + index);
+      setScreen(Math.min(1 + index, limit));
       setJump({ point: steps[index]!.find((b) => insidePoint(b.point, point))!.point });
     };
     window.addEventListener('sa:point', open);
     return () => window.removeEventListener('sa:point', open);
-  }, [steps]);
+  }, [steps, limit]);
 
   const go = (index: number) => {
-    setScreen(index);
+    setScreen(Math.min(index, limit));
     setJump({ point: null });
   };
   // при чтении «всё сразу» шаги материала пропускаются целиком
-  const next = reading && all ? sections[2].first : screen + 1;
-  const back = reading && all ? 0 : screen - 1;
+  const next = reading && all ? sections[2].first : at + 1;
+  const back = reading && all ? 0 : at - 1;
 
   /** Название шага: первый заголовок в нём, а если его нет — ближайший предыдущий. */
   const title = (index: number) => {
@@ -127,21 +140,23 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
         <nav aria-label={t('lesson.sections')} className="flex flex-wrap gap-1.5 sm:gap-2">
           {sections.map(({ key, icon, first }, i) => {
             const solved = key === 'scenario' ? passed.scenario || done : key === task ? passed.task || done : null;
-            const Icon = key === 'quiz' && !quizOpen ? Lock : solved ? Check : icon;
+            const closed = first > limit;
+            const Icon = closed ? Lock : solved ? Check : icon;
             // у заданий цвет говорит о выполнении, у остальных разделов — о том, что они позади
-            const green = solved ?? i < section;
+            const green = solved ?? (key === 'material' ? materialDone : i < section);
             return (
             <button
               key={i}
               type="button"
               data-tab={key}
               aria-current={i === section ? 'step' : undefined}
+              disabled={closed}
               onClick={() => go(first)}
-              className={`flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl px-2 text-[13px] font-bold sm:px-3 sm:text-sm transition-colors ${
+              className={`disabled:cursor-not-allowed disabled:opacity-60 flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl px-2 text-[13px] font-bold sm:px-3 sm:text-sm transition-colors ${
                 i === section ? 'bg-brand-strong text-white shadow-btn' : green ? 'bg-[#c9f2ec] text-teal-ink' : 'bg-white text-ink shadow-card hover:bg-[#eef3ff]'
               }`}
             >
-              <Icon size={17} className={`shrink-0 ${key === 'quiz' && !quizOpen ? '' : 'max-sm:hidden'}`} aria-hidden />
+              <Icon size={17} className="shrink-0 max-sm:hidden" aria-hidden />
               {t(`lesson.tabs.${key}`)}
             </button>
             );
@@ -149,9 +164,9 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
         </nav>
         <div className="mt-3 flex items-center gap-4">
           <div className="flex-1">
-            <ProgressBar value={Math.round(((screen + 1) * 100) / total)} label={t('lesson.sections')} />
+            <ProgressBar value={Math.round(((at + 1) * 100) / total)} label={t('lesson.sections')} />
           </div>
-          <p aria-live="polite" className="text-sm font-bold" data-step>{t('lesson.step', { n: screen + 1, total })}</p>
+          <p aria-live="polite" className="text-sm font-bold" data-step>{t('lesson.step', { n: at + 1, total })}</p>
         </div>
       </div>
 
@@ -190,7 +205,7 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
             <BookOpen className="shrink-0 text-brand" aria-hidden />
             {t('lesson.full')}
           </h2>
-          {steps.length > 1 && (
+          {steps.length > 1 && materialDone && (
             <button type="button" className="py-1 text-sm font-bold text-brand-strong" onClick={() => setAll((v) => !v)}>
               {t(all ? 'lesson.readSteps' : 'lesson.readAll')}
             </button>
@@ -205,10 +220,11 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
                 key={i}
                 type="button"
                 onClick={() => go(1 + i)}
+                disabled={1 + i > limit}
                 title={title(i)}
                 aria-label={`${i + 1}. ${title(i)}`}
                 aria-current={i === step ? 'step' : undefined}
-                className={`size-10 rounded-full text-sm font-extrabold ${i === step ? 'bg-brand-strong text-white' : i < step ? 'bg-[#c9f2ec] text-teal-ink' : 'bg-[#eef3ff] text-brand-strong hover:bg-[#dde7ff]'}`}
+                className={`size-10 rounded-full text-sm font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ${i === step ? 'bg-brand-strong text-white' : i < step ? 'bg-[#c9f2ec] text-teal-ink' : 'bg-[#eef3ff] text-brand-strong hover:bg-[#dde7ff]'}`}
               >
                 {i + 1}
               </button>
@@ -222,7 +238,7 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
 
         {steps.map((_, i) => (
           <div key={i} hidden={all || i !== step}>
-            <StepCheck lessonId={lesson.id} step={i} />
+            <StepCheck lessonId={lesson.id} step={i} onDone={finish} />
           </div>
         ))}
       </section>
@@ -238,38 +254,23 @@ export default function LessonFlow({ role, lesson, done, nextId }: Props) {
       </div>
 
       <div hidden={current !== 'quiz'}>
-        {quizOpen ? (
-          <Quiz role={role} lessonId={lesson.id} />
-        ) : (
-          <section data-quiz-locked className="card mx-auto flex max-w-xl flex-col items-center gap-3 p-6 text-center sm:p-8">
-            <Lock size={38} className="text-muted" aria-hidden />
-            <h2 className="text-2xl font-extrabold">{t('lesson.quizLocked')}</h2>
-            <p className="text-muted">{t('lesson.quizLockedText')}</p>
-            <ul className="mt-2 w-full space-y-2 text-left">
-              {([['scenario', passed.scenario, t('lesson.scenario'), sections[2].first], ['task', passed.task, t(`practice.${task}`), sections[3].first]] as const).map(
-                ([name, ready, label, first]) => (
-                  <li key={name}>
-                    <button type="button" data-todo={name} disabled={ready} onClick={() => go(first)} className={`flex min-h-12 w-full items-center gap-3 rounded-2xl border-2 px-4 py-2.5 font-bold ${ready ? 'border-teal bg-[#dcf7f3] text-teal-ink' : 'border-line bg-white hover:border-brand/50'}`}>
-                      {ready ? <Check className="shrink-0" aria-hidden /> : <ChevronRight className="shrink-0 text-brand" aria-hidden />}
-                      <span className="min-w-0 flex-1 text-left">{label}</span>
-                      {ready && <span className="text-sm">{t('lesson.taskDone')}</span>}
-                    </button>
-                  </li>
-                ),
-              )}
-            </ul>
-          </section>
-        )}
+        {at === total - 1 && <Quiz role={role} lessonId={lesson.id} />}
       </div>
 
+      {!cleared(at) && at < total - 1 && (
+        <p data-hint className="flex items-center justify-end gap-2 text-sm font-semibold text-muted">
+          <Lock size={16} className="shrink-0" aria-hidden />
+          {t(reading ? 'lesson.needAnswer' : current === 'scenario' ? 'lesson.needChoice' : 'lesson.needTask')}
+        </p>
+      )}
       <div className="flex flex-wrap justify-between gap-3">
-        {screen > 0 ? (
+        {at > 0 ? (
           <button type="button" data-back className="btn btn-ghost" onClick={() => go(back)}>
             <ChevronLeft size={18} aria-hidden />{t('lesson.stepBack')}
           </button>
         ) : <span />}
-        {screen < total - 1 ? (
-          <button type="button" data-next className="btn btn-primary !px-8" onClick={() => go(next)}>
+        {at < total - 1 ? (
+          <button type="button" data-next className="btn btn-primary !px-8" disabled={!cleared(at)} onClick={() => go(next)}>
             {t('lesson.stepNext')}<ChevronRight size={18} aria-hidden />
           </button>
         ) : done ? (

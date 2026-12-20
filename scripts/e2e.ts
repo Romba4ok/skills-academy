@@ -91,12 +91,12 @@ async function register(page: Page, login: string, name: string, lang: Lang) {
   await page.getByRole('heading', { name: d.course.title }).waitFor();
   // роль выбрана: на главной «Продолжить обучение» и без карточек выбора
   await page.goto(`${BASE}/`);
-  await page.getByRole('link', { name: d.landing.resume }).waitFor();
+  await page.locator('#main').getByRole('link', { name: d.landing.resume }).waitFor();
   check(!(await page.getByRole('button', { name: d.landing.startCourse }).count()), 'на главной остался выбор роли');
   check(!(await page.getByRole('link', { name: d.nav.start }).count()), 'в шапке осталось «Начать обучение»');
   await shot(page, `${lang}-home-signed`);
   await responsive(page, `${lang}-home-signed`);
-  await page.getByRole('link', { name: d.landing.resume }).click();
+  await page.locator('#main').getByRole('link', { name: d.landing.resume }).click();
   await page.getByRole('heading', { name: d.course.title }).waitFor();
 }
 
@@ -175,6 +175,9 @@ async function lessons(page: Page, role: Role, lang: Lang) {
       await page.locator('#p-1\\.2').waitFor();
       await flow.locator('[data-tab="intro"]').click();
     }
+    if (n === 0) {
+      for (const tab of ['scenario', 'quiz']) check(await flow.locator(`[data-tab="${tab}"]`).isDisabled(), `вкладка ${tab} открыта без прохождения`);
+    }
     await next.click();
     await material.waitFor();
     // проходим материал по шагам до ситуации
@@ -186,7 +189,9 @@ async function lessons(page: Page, role: Role, lang: Lang) {
       const question = material.locator('[data-step-check]:visible');
       check((await question.count()) === 1, `на шаге должен быть один вопрос: ${id}, шаг ${step}`);
       if (n === 0 && step === 1) {
+        check(await next.isDisabled(), 'можно идти дальше без ответа');
         await question.locator('button:not([data-right])').first().click();
+        check(await next.isDisabled(), 'неверный ответ открывает следующий шаг');
         check((await question.innerText()).includes(d.practice.tryAgain), 'после ошибки нет подсказки «попробуй ещё»');
       }
       await question.locator('button[data-right]').click();
@@ -201,26 +206,17 @@ async function lessons(page: Page, role: Role, lang: Lang) {
       }
       await next.click();
     }
-    // пока ситуация и задание не выполнены, тест закрыт
-    const locked = async (left: number, when: string) => {
-      await flow.locator('[data-tab="quiz"]').click();
-      await flow.locator('[data-quiz-locked]').waitFor();
-      check((await flow.locator('fieldset').count()) === 0, `тест доступен ${when}: ${id}`);
-      check((await flow.locator('[data-todo]:enabled').count()) === left, `неверный список невыполненного ${when}: ${id}`);
-      await flow.locator('[data-todo="scenario"], [data-todo="task"]').and(flow.locator(':enabled')).first().click();
-    };
-    if (n === 0) await locked(2, 'без заданий');
     const scenario = flow.locator('[data-scenario]');
+    check(await next.isDisabled(), `ситуацию можно пропустить: ${id}`);
     await scenario.locator('button:not([data-right])').first().click();
+    check(await next.isDisabled(), `неверное действие открывает задание: ${id}`);
     check((await scenario.innerText()).includes(d.practice.outcome), `нет последствий выбора: ${id}`);
     await scenario.locator('button[data-right]').click();
     check((await scenario.innerText()).includes(d.lesson.action), `нет разбора правильного действия: ${id}`);
     if (n === 0) await shot(page, `${lang}-lesson-scenario`);
-    if (n === 0) {
-      await locked(1, 'без интерактива');
-      await flow.locator('[data-tab="scenario"]').click();
-    }
     await next.click();
+    check(await next.isDisabled(), `тест открыт без интерактива: ${id}`);
+    check(await flow.locator('[data-tab="quiz"]').isDisabled(), `вкладка теста открыта без интерактива: ${id}`);
     await playInteractive(page, id, lang);
     if (n === 0) {
       await shot(page, `${lang}-lesson-practice`);

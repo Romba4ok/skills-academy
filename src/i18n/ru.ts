@@ -54,9 +54,9 @@ export const ru = {
     achievements: 'Достижения',
   },
   lesson: {
-    quizLocked: 'Тест пока закрыт',
-    quizLockedText: 'Сначала выполните задания этого урока.',
-    taskDone: 'выполнено',
+    needAnswer: 'Ответьте на вопрос верно, чтобы идти дальше.',
+    needChoice: 'Выберите правильное действие, чтобы идти дальше.',
+    needTask: 'Выполните задание до конца, чтобы открыть тест.',
     tabs: { intro: 'Главное', material: 'Материал', scenario: 'Ситуация', cards: 'Карточки', match: 'Пары', timeline: 'Порядок', quiz: 'Тест' },
     sections: 'Части урока',
     step: 'Шаг {{n}} из {{total}}',

@@ -56,9 +56,9 @@ export const kk: Dictionary = {
     achievements: 'Жетістіктер',
   },
   lesson: {
-    quizLocked: 'Тест әзірге жабық',
-    quizLockedText: 'Алдымен осы сабақтың тапсырмаларын орындаңыз.',
-    taskDone: 'орындалды',
+    needAnswer: 'Әрі қарай өту үшін сұраққа дұрыс жауап беріңіз.',
+    needChoice: 'Әрі қарай өту үшін дұрыс әрекетті таңдаңыз.',
+    needTask: 'Тестті ашу үшін тапсырманы соңына дейін орындаңыз.',
     tabs: { intro: 'Бастысы', material: 'Материал', scenario: 'Жағдай', cards: 'Карточкалар', match: 'Жұптар', timeline: 'Реттілік', quiz: 'Тест' },
     sections: 'Сабақ бөліктері',
     step: '{{total}} қадамның {{n}}-і',
