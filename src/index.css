@@ -1,0 +1,122 @@
+@import '@fontsource-variable/onest';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Onest Variable', system-ui, sans-serif;
+  --color-bg: #f5f8ff;
+  --color-brand: #356cff;
+  /* чуть темнее фирменного синего — чтобы белый текст проходил по контрасту */
+  --color-brand-strong: #2458e8;
+  --color-teal: #00b9ad;
+  --color-teal-ink: #00706a;
+  --color-lilac: #b9aeff;
+  --color-peach: #ffd29f;
+  --color-ink: #152943;
+  --color-muted: #52647f;
+  --color-line: #e3eafb;
+  --shadow-card: 0 1px 2px rgb(21 41 67 / 0.04), 0 14px 40px -18px rgb(53 108 255 / 0.28);
+  --shadow-lift: 0 2px 4px rgb(21 41 67 / 0.05), 0 26px 54px -20px rgb(53 108 255 / 0.42);
+  --shadow-btn: 0 10px 24px -10px rgb(36 88 232 / 0.7);
+}
+
+html {
+  scroll-padding-top: 88px;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+.card {
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: var(--shadow-card);
+}
+
+.btn {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 14px;
+  padding: 0.7rem 1.4rem;
+  font-weight: 650;
+  line-height: 1.2;
+  transition: background-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn:disabled {
+  opacity: 0.5;
+  box-shadow: none;
+}
+.btn-primary {
+  background: var(--color-brand-strong);
+  color: #fff;
+  box-shadow: var(--shadow-btn);
+}
+.btn-primary:hover:not(:disabled) {
+  background: #1a47c9;
+}
+.btn-ghost {
+  background: #fff;
+  color: var(--color-brand-strong);
+  box-shadow: inset 0 0 0 1.5px #c9d8ff;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: #eef3ff;
+}
+
+.field {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 14px;
+  border: 1.5px solid #cfdaf5;
+  background: #fff;
+  padding: 0.6rem 1rem;
+}
+.field:focus {
+  border-color: var(--color-brand);
+}
+
+mark {
+  background: var(--color-peach);
+  color: inherit;
+  border-radius: 3px;
+}
+
+dialog::backdrop {
+  background: rgb(21 41 67 / 0.45);
+  backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

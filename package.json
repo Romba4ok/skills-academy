@@ -1,0 +1,51 @@
+{
+  "name": "skills-academy",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "node scripts/start.mjs",
+    "test": "vitest run",
+    "e2e": "tsx scripts/e2e.ts",
+    "admin": "tsx scripts/admin.ts",
+    "db:start": "node scripts/db.mjs",
+    "db:stop": "node scripts/db.mjs stop"
+  },
+  "dependencies": {
+    "@expo-google-fonts/onest": "^0.4.2",
+    "@fontsource-variable/onest": "^5.3.2",
+    "@hono/node-server": "^2.1.13",
+    "@react-pdf/renderer": "^4.9.2",
+    "canvas-confetti": "^1.9.4",
+    "hono": "^5.0.3",
+    "i18next": "^27.2.15",
+    "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.4",
+    "react-router": "^7.18.8",
+    "recharts": "^3.11.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "^1.66.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
