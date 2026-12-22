@@ -82,12 +82,56 @@ async function answerQuiz(page: Page, lessonId: string, lang: Lang, wrong = 0) {
   }
 }
 
-async function register(page: Page, login: string, name: string, lang: Lang) {
+/** Конкурсант после регистрации обязан выбрать компетенцию: до этого открыты только каталог и профиль. */
+async function chooseCompetency(page: Page, lang: Lang) {
+  const d = lang === 'kk' ? kk : ru;
+  await page.getByRole('heading', { name: d.competencies.startTitle }).waitFor();
+  const links = await page.locator('nav[aria-label] a:visible').allInnerTexts();
+  check(links.length === 2, `до выбора компетенции в меню ${links.length} пунктов, а не 2`);
+  for (const path of ['/course', '/exam', '/certificate']) {
+    await page.goto(`${BASE}${path}`);
+    await page.waitForURL('**/competencies/all', { timeout: 5000 }).catch(() => check(false, `до выбора компетенции открылась ${path}`));
+  }
+  await page.getByRole('heading', { name: d.competencies.startTitle }).waitFor();
+  check((await page.locator('main li h3').count()) === 12, 'в каталоге должно быть 12 компетенций');
+  await shot(page, `${lang}-competencies-start`);
+  await responsive(page, `${lang}-competencies-start`);
+
+  // поиск
+  const total = await page.locator('main li h3').count();
+  const cards = (n: number) => page.waitForFunction((x) => document.querySelectorAll('main li h3').length === x, n, { timeout: 5000 }).then(() => true, () => false);
+  await page.getByRole('searchbox').fill('безопасност');
+  check(await cards(1), 'поиск по компетенциям не сработал');
+  await page.getByRole('searchbox').fill('');
+  check(await cards(total), 'после очистки поиска список неполный');
+  // фильтр по категории
+  const chips = page.getByRole('group', { name: d.competencies.filters }).getByRole('button');
+  check((await chips.count()) >= 3, 'не видно категории для фильтра');
+  await chips.nth(1).click();
+  await page.waitForFunction((n) => document.querySelectorAll('main li h3').length < n, total);
+  check((await page.getByRole('status').filter({ hasText: /\d/ }).count()) > 0, 'нет счётчика найденных компетенций');
+  await chips.nth(0).click();
+  await page.waitForFunction((n) => document.querySelectorAll('main li h3').length === n, total);
+
+  await page.getByRole('button', { name: d.competencies.choose }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[name=phone]').fill('12345');
+  await dialog.getByRole('button', { name: d.competencies.join.confirmJoin }).click();
+  await dialog.getByRole('alert').waitFor();
+  await shot(page, `${lang}-join-dialog`, false);
+  await dialog.locator('input[name=phone]').fill('+7 701 123 45 67');
+  await dialog.getByRole('button', { name: d.competencies.join.confirmJoin }).click();
+  await page.getByRole('heading', { name: d.course.title }).waitFor();
+  check((await page.locator('nav[aria-label] a:visible').count()) >= 5, 'после выбора компетенции меню не открылось полностью');
+}
+
+async function register(page: Page, login: string, name: string, lang: Lang, role: Role) {
   const d = lang === 'kk' ? kk : ru;
   await page.locator('input[name=fullName]').fill(name);
   await page.locator('input[name=login]').fill(login);
   await page.locator('input[name=password]').fill('correct-horse-1');
   await page.getByRole('button', { name: d.auth.submitRegister }).click();
+  if (role === 'competitor') await chooseCompetency(page, lang);
   await page.getByRole('heading', { name: d.course.title }).waitFor();
   // роль выбрана: на главной «Продолжить обучение» и без карточек выбора
   await page.goto(`${BASE}/`);
@@ -229,6 +273,7 @@ async function lessons(page: Page, role: Role, lang: Lang) {
       // ответы не теряются, если вернуться к материалу
       await flow.locator('[data-tab="material"]').click();
       await flow.locator('[data-tab="quiz"]').click();
+      await flow.locator('fieldset input:checked').nth(2).waitFor({ timeout: 3000 }).catch(() => undefined);
       check((await flow.locator('fieldset input:checked').count()) === 3, 'после возврата к материалу пропали ответы теста');
       await page.getByRole('button', { name: d.lesson.check }).click();
       await page.getByText(d.lesson.failed.split(':')[0]!).waitFor();
@@ -428,6 +473,8 @@ async function people(page: Page) {
   check(pdf.suggestedFilename().endsWith('.pdf'), 'сертификат не скачался');
   await dialog.getByRole('button', { name: ru.nav.close }).click();
 
+  // обучение, экзамены и сертификаты — один пункт меню, сертификаты открываются вкладкой внутри него
+  await page.getByRole('link', { name: ru.stats.nav.learning, exact: true }).click();
   await page.getByRole('link', { name: ru.stats.nav.certificates, exact: true }).click();
   await page.locator('[data-person] [data-view]').first().waitFor();
   check((await page.locator('[data-person] [data-view]').count()) === 2, 'в разделе «Сертификаты» должно быть два сертификата');
@@ -504,6 +551,176 @@ async function adminFlow(browser: Awaited<ReturnType<typeof chromium.launch>>, u
   console.log('  администратор: сброс и смена пароля');
 }
 
+/** Администратор заводит компетенцию и закрепляет эксперта, эксперт наполняет страницу, студент переходит в неё. */
+async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch>>) {
+  const open = async (lang: 'ru' | 'kk') => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    page.on('pageerror', (e) => problems.push(`исключение: ${e.message}`));
+    if (lang === 'kk') await page.addInitScript(() => localStorage.setItem('sa_lang', 'kk'));
+    return { context, page };
+  };
+  const signIn = async (page: Page, login: string, password: string, lang: Lang) => {
+    await page.goto(`${BASE}/auth?mode=login`);
+    await page.locator('input[name=login]').fill(login);
+    await page.locator('input[name=password]').fill(password);
+    await page.getByRole('button', { name: (lang === 'kk' ? kk : ru).auth.submitLogin, exact: true }).click();
+  };
+  const name = 'Тестовая компетенция Е2Е';
+
+  // администратор
+  const boss = await open('ru');
+  await signIn(boss.page, 'admin.e2e', 'correct-horse-1', 'ru');
+  await boss.page.waitForURL('**/admin');
+  await boss.page.getByRole('link', { name: ru.stats.nav.competencies, exact: true }).click();
+  await boss.page.getByRole('heading', { name: ru.competencies.admin.title }).waitFor();
+  check((await boss.page.locator('main li button[role=switch]').count()) === 12, 'в кабинете должно быть 12 компетенций');
+  await shot(boss.page, 'admin-competencies');
+  await responsive(boss.page, 'admin-competencies');
+  await boss.page.getByRole('link', { name: ru.competencies.admin.add }).click();
+  // «Добавить» открывает ту же страницу, только пустую: название и описание печатаются прямо в баннере
+  await boss.page.getByLabel(ru.competencies.admin.nameLabel).fill(name);
+  await boss.page.getByLabel(ru.competencies.expert.short, { exact: true }).fill('Проверка закрепления эксперта.');
+  await boss.page.getByRole('button', { name: ru.competencies.admin.create, exact: true }).click();
+  // после создания открывается страница компетенции: эксперта выбирают кнопкой справа
+  await boss.page.getByRole('button', { name: ru.competencies.admin.pickExpertBtn }).click();
+  const dialog = boss.page.getByRole('dialog');
+  await dialog.getByRole('heading', { name: ru.competencies.admin.expertsTitle }).first().waitFor();
+  const expertValue = await dialog.locator('option', { hasText: 'expert.e2e' }).getAttribute('value');
+  check(Boolean(expertValue), 'эксперт не найден в списке для закрепления');
+  check(!(await dialog.locator('option', { hasText: 'competitor.e2e' }).count()), 'студент попал в список экспертов');
+  await dialog.locator('select', { hasText: 'expert.e2e' }).selectOption(expertValue!);
+  await dialog.getByRole('button', { name: ru.competencies.admin.addExpert, exact: true }).click();
+  await dialog.getByRole('button', { name: ru.competencies.admin.unassign.replace('{{name}}', 'Әбілқайыр Нұрғиса Қайратұлы') }).waitFor();
+  await shot(boss.page, 'admin-competency-experts', false);
+  await dialog.getByRole('button', { name: ru.nav.close }).click();
+  // администратор правит страницу так же, как эксперт, и видит студентов
+  await boss.page.goto(`${BASE}/admin/competencies`);
+  await boss.page.getByRole('link', { name: ru.competencies.admin.page, exact: true }).first().click();
+  await boss.page.getByRole('button', { name: new RegExp(`^${ru.competencies.admin.tabs.students}`) }).waitFor();
+  await boss.page.locator('textarea').first().waitFor();
+  // набор открывается и закрывается прямо в баннере страницы
+  const intake = boss.page.getByRole('switch', { name: ru.competencies.admin.enrollmentOpen });
+  await intake.click();
+  await boss.page.getByRole('switch', { name: ru.competencies.admin.enrollmentClosed }).waitFor();
+  await boss.page.getByRole('switch', { name: ru.competencies.admin.enrollmentClosed }).click();
+  await intake.waitFor();
+  // название правится в баннере и сохраняется вместе со страницей
+  const title = boss.page.getByLabel(ru.competencies.admin.nameLabel);
+  const oldTitle = await title.inputValue();
+  await title.fill(`${oldTitle} (правка)`);
+  await boss.page.getByRole('button', { name: ru.common.save, exact: true }).click();
+  await boss.page.getByText(ru.competencies.expert.saved).first().waitFor();
+  await title.fill(oldTitle);
+  await boss.page.getByRole('button', { name: ru.common.save, exact: true }).click();
+  await boss.page.getByText(ru.competencies.expert.saved).first().waitFor();
+  await shot(boss.page, 'admin-competency-page');
+  await responsive(boss.page, 'admin-competency-page');
+  // «Как видят студенты» открывает страницу внутри кабинета и возвращает обратно
+  await boss.page.getByRole('link', { name: ru.competencies.expert.viewAsStudent }).click();
+  await boss.page.waitForURL('**/preview');
+  await boss.page.getByRole('heading', { level: 1 }).waitFor();
+  check(boss.page.url().includes('/admin/'), 'просмотр как студент увёл администратора из кабинета');
+  await boss.page.getByRole('link', { name: ru.common.back, exact: true }).click();
+  await boss.page.waitForURL(/\/admin\/competencies\/[^/]+$/);
+  await boss.context.close();
+  console.log('  компетенции: администратор создал и закрепил эксперта, открыл страницу');
+
+  // гость смотрит каталог без входа, но записаться не может
+  const visitor = await open('ru');
+  await visitor.page.goto(`${BASE}/`);
+  await visitor.page.getByRole('navigation', { name: ru.nav.main }).getByRole('link', { name: ru.nav.competencies, exact: true }).click();
+  await visitor.page.waitForURL('**/competencies/all');
+  await visitor.page.getByRole('link', { name: ru.competencies.details }).first().waitFor();
+  check((await visitor.page.getByRole('link', { name: ru.competencies.details }).count()) >= 12, 'гость не видит каталог компетенций');
+  check(Boolean(await visitor.page.getByText(ru.competencies.guestHint).count()), 'гостю не показана подсказка о входе');
+  await shot(visitor.page, 'guest-competencies');
+  await responsive(visitor.page, 'guest-competencies');
+  await visitor.page.getByRole('link', { name: ru.competencies.details }).first().click();
+  await visitor.page.getByRole('link', { name: ru.competencies.guestJoin }).first().waitFor();
+  await shot(visitor.page, 'guest-competency-page');
+  await visitor.context.close();
+  console.log('  компетенции: гость видит каталог и страницу без входа');
+
+  // эксперт (интерфейс на казахском)
+  const expert = await open('kk');
+  const e = expert.page;
+  await signIn(e, 'expert.e2e', 'correct-horse-1', 'kk');
+  await e.getByRole('link', { name: kk.nav.expert, exact: true }).first().click();
+  await e.getByRole('heading', { name: kk.competencies.expert.title }).waitFor();
+  await shot(e, 'kk-expert-page');
+  await responsive(e, 'kk-expert-page');
+  await e.locator('input[name=contact]').fill('@expert_kz');
+  await e.getByRole('button', { name: kk.competencies.expert.contactSave, exact: true }).click();
+  await e.getByText(kk.competencies.expert.saved).first().waitFor();
+  await e.locator('textarea').first().fill('Направления подготовки:\n1. Чертежи\n2. Расчёты');
+  await e.getByRole('button', { name: kk.common.save, exact: true }).click();
+  await e.getByText(kk.competencies.expert.saved).first().waitFor();
+  await e.locator('input[type=file]').setInputFiles({ name: 'задания-2025.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n') });
+  await e.locator('input[name=year]').fill('2025');
+  await e.locator('input[name=description]').fill('Конкурсное задание');
+  await e.getByRole('button', { name: kk.competencies.expert.upload, exact: true }).click();
+  await e.getByText('задания-2025.pdf').waitFor();
+  await shot(e, 'kk-expert-files');
+  // неподходящий файл отклоняется
+  await e.locator('input[type=file]').setInputFiles({ name: 'virus.pdf', mimeType: 'application/pdf', buffer: Buffer.from('MZ-не pdf') });
+  await e.getByRole('button', { name: kk.competencies.expert.upload, exact: true }).click();
+  await e.getByRole('alert').waitFor();
+  check((await e.getByText('virus.pdf').count()) === 0, 'неверный файл попал в список');
+  await expert.context.close().catch(() => undefined);
+
+  // студент: переходит в новую компетенцию
+  const student = await open('ru');
+  const s = student.page;
+  await signIn(s, 'competitor.e2e', 'new-password-42', 'ru');
+  // записанному студенту вкладка сразу открывает страницу его компетенции, а не каталог
+  await s.getByRole('link', { name: ru.nav.expert, exact: true }).first().click();
+  await s.getByRole('heading', { level: 1 }).filter({ hasText: 'IT-решения для бизнеса' }).waitFor();
+  await s.getByText(ru.competencies.joined).waitFor();
+  await shot(s, 'competency-mine-page');
+  await s.getByRole('link', { name: ru.competencies.browse }).click();
+  await s.getByRole('heading', { name: ru.competencies.title, exact: true }).waitFor();
+  check((await s.getByText(ru.competencies.mine, { exact: true }).count()) > 0, 'не видно «Моя компетенция»');
+  await shot(s, 'competencies-mine');
+  await s.getByRole('searchbox').fill('Е2Е');
+  await s.getByRole('heading', { name }).waitFor();
+  const card = s.locator('li', { has: s.getByRole('heading', { name }) });
+  check((await card.getByText('Әбілқайыр Нұрғиса Қайратұлы').count()) > 0, 'в карточке не видно эксперта');
+  await card.getByRole('button', { name: ru.competencies.switchTo }).click();
+  const join = s.getByRole('dialog');
+  check((await join.locator('input[name=phone]').inputValue()).startsWith('+7 701'), 'телефон не подставлен при смене');
+  await join.getByText(/перестанут быть доступны/).waitFor();
+  await shot(s, 'competencies-change-dialog', false);
+  await join.getByRole('button', { name: ru.competencies.join.confirmChange }).click();
+  await s.getByRole('heading', { name }).waitFor();
+  await s.getByText(ru.competencies.joined).waitFor();
+  await s.getByText(/Чертежи/).waitFor();
+  const reach = s.getByRole('link', { name: ru.competencies.reach });
+  check((await reach.getAttribute('href')) === 'https://t.me/expert_kz', 'кнопка «Связаться с экспертом» ведёт не в Telegram эксперта');
+  const [file] = await Promise.all([
+    s.waitForEvent('download', { timeout: 20_000 }),
+    s.getByRole('link', { name: ru.competencies.download }).click(),
+  ]);
+  check(file.suggestedFilename() === 'задания-2025.pdf', `имя скачанного файла: ${file.suggestedFilename()}`);
+  await shot(s, 'competency-page');
+  await responsive(s, 'competency-page');
+  await student.context.close();
+  console.log('  компетенции: студент сменил компетенцию, видит страницу и материалы');
+
+  // эксперт видит записавшегося студента
+  const again = await open('kk');
+  await signIn(again.page, 'expert.e2e', 'correct-horse-1', 'kk');
+  await again.page.waitForURL((u) => !u.pathname.startsWith('/auth'));
+  await again.page.goto(`${BASE}/expert`);
+  await again.page.getByRole('button', { name: new RegExp(kk.competencies.expert.tabs.students) }).click();
+  await again.page.getByText('+7 701 123 45 67').waitFor();
+  await shot(again.page, 'kk-expert-students');
+  await responsive(again.page, 'kk-expert-students');
+  await again.context.close();
+  console.log('  компетенции: эксперт видит студента с телефоном');
+}
+
 async function run() {
   await mkdir(OUT, { recursive: true });
   const url: string = process.env.TEST_DATABASE_URL ?? (await startDb('skills_academy_e2e_test')).url;
@@ -538,7 +755,7 @@ async function run() {
       page.on('pageerror', (e) => problems.push(`исключение: ${e.message}`));
       page.on('console', (m) => {
         // 401 от /api/me у гостя — ожидаемый ответ
-        if (m.type() === 'error' && !m.text().includes('401')) problems.push(`консоль: ${m.text()}`);
+        if (m.type() === 'error' && !m.text().includes('401') && !m.text().includes('400')) problems.push(`консоль: ${m.text()}`);
       });
 
       await page.goto(BASE);
@@ -548,7 +765,7 @@ async function run() {
       await responsive(page, `${lang}-landing`);
 
       await page.getByRole('button', { name: d.landing.startCourse }).nth(role === 'competitor' ? 0 : 1).click();
-      await register(page, `${role}.e2e`, name, lang);
+      await register(page, `${role}.e2e`, name, lang, role);
       await shot(page, `${lang}-course-start`);
       await responsive(page, `${lang}-course-start`);
 
@@ -570,7 +787,7 @@ async function run() {
       // мобильное меню и выход
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole('button', { name: d.nav.menu }).click();
-      await page.getByRole('dialog').getByRole('link', { name: d.nav.course }).click();
+      await page.getByRole('dialog').getByRole('link', { name: d.nav.training }).click();
       await page.getByRole('heading', { name: d.course.title }).waitFor();
       check(!(await page.getByRole('dialog').isVisible()), 'мобильное меню не закрылось после перехода');
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -580,6 +797,7 @@ async function run() {
       await context.close();
     }
     await adminFlow(browser, url);
+    await competencyFlow(browser);
   } catch (e) {
     await page?.screenshot({ path: join(OUT, 'failure.png'), fullPage: true }).catch(() => undefined);
     console.log('URL:', page?.url(), '\n' + problems.join('\n'));

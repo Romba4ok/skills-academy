@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Award, BookOpenText, GraduationCap, House, LogIn, Menu, Monitor, UserRound, X } from 'lucide-react';
+import { BookOpenText, Compass, GraduationCap, House, LogIn, Menu, UserRound, UsersRound, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router';
@@ -10,37 +10,75 @@ import { AdminShell } from './admin/AdminShell';
 import { Badge, Mountains } from './art';
 import { Brand, ErrorState, LangSwitch, Loading } from './ui';
 
+/** Курс, итоговый экзамен и сертификат — один пункт меню, внутри него вкладки. */
+const LEARNING = ['/course', '/exam', '/certificate'] as const;
+const LEARNING_KEYS = { '/course': 'course', '/exam': 'exam', '/certificate': 'certificate' } as const;
+const inLearning = (pathname: string) => LEARNING.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+
 const NAV = [
   { to: '/', key: 'home', icon: House },
-  { to: '/course', key: 'course', icon: GraduationCap },
+  { to: '/course', key: 'training', icon: GraduationCap },
   { to: '/rules', key: 'rules', icon: BookOpenText },
-  { to: '/exam', key: 'exam', icon: Monitor },
-  { to: '/certificate', key: 'certificate', icon: Award },
+  { to: '/competencies', key: 'competencies', icon: Compass },
+  { to: '/expert', key: 'expert', icon: UsersRound },
   { to: '/profile', key: 'profile', icon: UserRound },
 ] as const;
 
-function SideLinks({ onClick }: { onClick?: () => void }) {
+/** Конкурсанту видны компетенции, эксперту, закреплённому за компетенцией, — его панель. */
+function visibleNav(state: ReturnType<typeof useStore>['state'], limited: boolean) {
+  const user = state?.user;
+  return NAV.filter(({ key }) => {
+    if (limited) return key === 'competencies' || key === 'profile';
+    if (key === 'competencies') return user?.role === 'competitor';
+    if (key === 'expert') return user?.role === 'expert' && Boolean(state?.expertOf.length);
+    return true;
+  });
+}
+
+function SideLinks({ onClick, limited }: { onClick?: () => void; limited: boolean }) {
   const { t } = useTranslation();
+  const { state } = useStore();
+  const { pathname } = useLocation();
   return (
     <ul className="space-y-1.5">
-      {NAV.map(({ to, key, icon: Icon }) => (
+      {visibleNav(state, limited).map(({ to, key, icon: Icon }) => (
         <li key={to}>
           <NavLink
             to={to}
             end={to === '/'}
             onClick={onClick}
             className={({ isActive }) =>
-              `flex min-h-12 items-center gap-3 rounded-2xl px-4 font-semibold transition-colors ${
-                isActive ? 'bg-brand-strong text-white shadow-btn' : 'text-ink hover:bg-[#eaf0ff]'
+              `flex min-h-12 items-center gap-3 rounded-2xl px-4 py-2 font-semibold leading-tight transition-colors ${
+                isActive || (to === '/course' && inLearning(pathname)) ? 'bg-brand-strong text-white shadow-btn' : 'text-ink hover:bg-[#eaf0ff]'
               }`
             }
           >
-            <Icon size={21} aria-hidden />
-            {t(`nav.${key}`)}
+            <Icon size={21} aria-hidden className="shrink-0" />
+            {t(`nav.${key === 'competencies' && state?.competency ? 'expert' : key}`)}
           </NavLink>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Вкладки внутри «Моего курса»; на страницах уроков их нет, там своя навигация. */
+function LearningTabs() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  if (!LEARNING.some((p) => pathname === p)) return null;
+  return (
+    <nav aria-label={t('nav.training')} className="mb-5 flex flex-wrap gap-2">
+      {LEARNING.map((to) => (
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) => `btn !min-h-11 !py-2 ${isActive ? 'btn-primary' : 'btn-ghost'}`}
+        >
+          {t(`nav.${LEARNING_KEYS[to]}`)}
+        </NavLink>
+      ))}
+    </nav>
   );
 }
 
@@ -62,7 +100,7 @@ function Page() {
   );
 }
 
-export function AppShell() {
+export function AppShell({ limited = false }: { limited?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -79,7 +117,7 @@ export function AppShell() {
       <SkipLink />
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col overflow-y-auto border-r border-line bg-white/90 lg:flex">
         <div className="px-4 pb-5 pt-6"><Brand stacked /></div>
-        <nav aria-label={t('nav.main')} className="px-3"><SideLinks /></nav>
+        <nav aria-label={t('nav.main')} className="px-3"><SideLinks limited={limited} /></nav>
         <Mountains className="pointer-events-none mt-auto h-44 min-h-24 w-full shrink" />
       </aside>
 
@@ -96,23 +134,26 @@ export function AppShell() {
             <X aria-hidden />
           </button>
         </div>
-        <nav aria-label={t('nav.main')}><SideLinks onClick={() => setOpen(false)} /></nav>
+        <nav aria-label={t('nav.main')}><SideLinks limited={limited} onClick={() => setOpen(false)} /></nav>
       </dialog>
 
       <div className="mx-auto max-w-[1240px] px-4 pb-16 pt-4 sm:px-6 lg:px-8">
         <div className="mb-3 hidden justify-end lg:flex"><LangSwitch /></div>
-        <main id="main"><Page /></main>
+        <main id="main">
+          {!limited && <LearningTabs />}
+          <Page />
+        </main>
       </div>
     </div>
   );
 }
 
-export function PublicLayout() {
+export function PublicLayout({ padded = false }: { padded?: boolean } = {}) {
   const { t } = useTranslation();
   const { state } = useStore();
   const { pathname } = useLocation();
   const link = ({ isActive }: { isActive: boolean }) =>
-    `rounded-xl px-4 py-2.5 font-semibold ${isActive ? 'bg-[#e4ecff] text-brand-strong' : 'hover:bg-[#eef3ff]'}`;
+    `rounded-xl px-2.5 py-2.5 font-semibold sm:px-4 ${isActive ? 'bg-[#e4ecff] text-brand-strong' : 'hover:bg-[#eef3ff]'}`;
   // проверка сертификата по ссылке доступна всем, остальной сайт администратору не нужен
   if (state?.user.isAdmin && !pathname.startsWith('/verify/')) return <Navigate to="/admin" replace />;
   return (
@@ -121,10 +162,11 @@ export function PublicLayout() {
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
           <Brand />
-          <nav aria-label={t('nav.main')} className="order-3 flex w-full justify-center gap-1 text-sm md:order-none md:w-auto md:text-base">
+          <nav aria-label={t('nav.main')} className="order-3 flex w-full justify-center gap-0.5 text-sm sm:gap-1 md:order-none md:w-auto md:text-base">
             <NavLink to="/" end className={link}>{t('nav.home')}</NavLink>
             <NavLink to="/course" className={link}>{t('nav.learning')}</NavLink>
             <NavLink to="/rules" className={link}>{t('nav.rules')}</NavLink>
+            <NavLink to="/competencies/all" className={link}>{t('nav.competencies')}</NavLink>
           </nav>
           <div className="flex items-center gap-3">
             <LangSwitch />
@@ -134,7 +176,8 @@ export function PublicLayout() {
           </div>
         </div>
       </header>
-      <main id="main"><Page /></main>
+      {/* у страниц-справочников своих полей нет, как в кабинете, поэтому поля задаёт оболочка */}
+      <main id="main" className={padded ? 'mx-auto max-w-[1240px] px-4 pb-8 pt-6 sm:px-6 lg:px-8' : undefined}><Page /></main>
       <Footer />
     </div>
   );
@@ -159,6 +202,13 @@ export function AutoLayout() {
   return state ? <AppShell /> : <PublicLayout />;
 }
 
+/** Каталог и страницы компетенций можно смотреть без входа; записаться может только вошедший конкурсант. */
+export function OpenOrAuth() {
+  const { state, loading } = useStore();
+  if (loading) return <Loading />;
+  return state ? <RequireAuth /> : <PublicLayout padded />;
+}
+
 export function RequireAuth({ admin = false }: { admin?: boolean }) {
   const { state, loading, error, refresh } = useStore();
   const location = useLocation();
@@ -172,7 +222,12 @@ export function RequireAuth({ admin = false }: { admin?: boolean }) {
   // временный пароль нужно заменить, прежде чем продолжать
   const passwordPage = admin ? '/admin/password' : '/profile';
   if (state.user.mustChangePassword && location.pathname !== passwordPage) return <Navigate to={passwordPage} replace />;
-  return admin ? <AdminShell /> : <AppShell />;
+  // конкурсант сначала знакомится с компетенциями и выбирает одну: до этого открыты только они и профиль
+  const choosing = !admin && state.user.role === 'competitor' && !state.competency;
+  if (choosing && !location.pathname.startsWith('/competencies') && location.pathname !== '/profile') {
+    return <Navigate to="/competencies/all" replace />;
+  }
+  return admin ? <AdminShell /> : <AppShell limited={choosing} />;
 }
 
 function Toast({ kind, onDone }: { kind: AchievementKey; onDone: (k: AchievementKey) => void }) {

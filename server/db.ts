@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
+import { SEED_COMPETENCIES, defaultIntro } from '../shared/content/competencies';
 
 export type Client = pg.PoolClient;
 
@@ -36,6 +37,33 @@ export async function createDb(connectionString: string): Promise<Db> {
   const secret = await tx(async (c) => {
     await c.query('select pg_advisory_xact_lock(727001)');
     await c.query(schema);
+    // Список компетенций набора. Один раз: добавляем недостающие, прежние из примерного списка убираем в архив
+    // (удалять нельзя: на них могут ссылаться записи студентов), пустые страницы заполняем вводным текстом.
+    // Дальше список ведёт администратор, а тексты экспертов не трогаются.
+    const marked = await c.query(`select 1 from app_secrets where name = 'competency_list_2'`);
+    if (!marked.rowCount) {
+      for (const [i, seed] of SEED_COMPETENCIES.entries()) {
+        const intro = defaultIntro(seed);
+        const found = await c.query<{ id: string }>('select id from competencies where name_ru = $1', [seed.name.ru]);
+        if (found.rows[0]) {
+          await c.query(
+            `update competencies set archived = false, sort = $2,
+                    intro_ru = case when intro_ru = '' and intro_kk = '' then $3 else intro_ru end,
+                    intro_kk = case when intro_ru = '' and intro_kk = '' then $4 else intro_kk end
+              where id = $1`,
+            [found.rows[0].id, i, intro.ru, intro.kk],
+          );
+        } else {
+          await c.query(
+            `insert into competencies (sector, name_ru, name_kk, short_ru, short_kk, intro_ru, intro_kk, sort)
+             values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [seed.sector, seed.name.ru, seed.name.kk, seed.short.ru, seed.short.kk, intro.ru, intro.kk, i],
+          );
+        }
+      }
+      await c.query('update competencies set archived = true where name_ru <> all($1::text[])', [SEED_COMPETENCIES.map((x) => x.name.ru)]);
+      await c.query(`insert into app_secrets (name, value) values ('competency_list_2', '1')`);
+    }
     await c.query(
       `insert into app_secrets (name, value) values ('option_ids', $1) on conflict do nothing`,
       [randomBytes(32).toString('hex')],

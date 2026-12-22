@@ -1,7 +1,18 @@
 import type {
+  AdminCompetency,
+  AdminCompetencyStudent,
   AdminUserDetail,
   ApiErrorCode,
+  Competency,
+  PublicCompetency,
+  PublicCompetencyDetail,
+  CompetencyDetail,
+  CompetencyFile,
+  FileKind,
   ExamAttempt,
+  ExpertCandidate,
+  ExpertPanel,
+  L,
   Question,
   QuizResult,
   Role,
@@ -40,6 +51,42 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+async function upload(path: string, file: File, meta: { year: string; kind: FileKind; description: string }): Promise<CompetencyFile> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-sa-upload': '1',
+        'x-file-name': encodeURIComponent(file.name),
+        'x-file-year': meta.year,
+        'x-file-kind': meta.kind,
+        'x-file-description': encodeURIComponent(meta.description),
+      },
+      body: file,
+    });
+  } catch {
+    throw new ApiFailure('network');
+  }
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok || data === null) {
+    throw new ApiFailure((data as { error?: ApiErrorCode } | null)?.error ?? (res.status >= 502 ? 'network' : 'server_error'));
+  }
+  return data as CompetencyFile;
+}
+
+export const fileUrl = (competencyId: string, fileId: string) => `/api/competencies/${competencyId}/files/${fileId}`;
+/** Адрес для показа фото на странице (а не скачивания). */
+export const photoUrl = (competencyId: string, fileId: string) => `${fileUrl(competencyId, fileId)}?inline=1`;
+
+export interface CompetencyFields {
+  sector: string;
+  name: L;
+  short: L;
+}
+
 export interface Verification {
   number: string;
   role: Role;
@@ -71,5 +118,28 @@ export const api = {
     request<ExamAttempt>('PATCH', `/exam/attempts/${id}`, { answers, current }),
   submitAttempt: (id: string, answers: Record<string, string>) =>
     request<{ attempt: ExamAttempt; state: State }>('POST', `/exam/attempts/${id}/submit`, { answers }),
+  publicCompetencies: () => request<PublicCompetency[]>('GET', '/public/competencies'),
+  publicCompetency: (id: string) => request<PublicCompetencyDetail>('GET', `/public/competencies/${encodeURIComponent(id)}`),
+  competencies: () => request<Competency[]>('GET', '/competencies'),
+  competency: (id: string) => request<CompetencyDetail>('GET', `/competencies/${encodeURIComponent(id)}`),
+  chooseCompetency: (competencyId: string, phone: string) => request<State>('PUT', '/me/competency', { competencyId, phone }),
+  expertPanel: (id: string) => request<ExpertPanel>('GET', `/expert/competencies/${encodeURIComponent(id)}`),
+  expertSave: (id: string, body: { short: L; intro: L }) => request<Competency>('PUT', `/expert/competencies/${encodeURIComponent(id)}`, body),
+  expertContact: (id: string, contact: string) => request<{ contact: string }>('PUT', `/expert/competencies/${encodeURIComponent(id)}/contact`, { contact }),
+  expertUpload: (id: string, file: File, meta: { year: string; kind: FileKind; description: string }) =>
+    upload(`/expert/competencies/${encodeURIComponent(id)}/files`, file, meta),
+  expertDeleteFile: (id: string, fileId: string) =>
+    request<{ ok: true }>('DELETE', `/expert/competencies/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}`),
+  adminCompetencies: () => request<AdminCompetency[]>('GET', '/admin/competencies'),
+  adminExperts: () => request<ExpertCandidate[]>('GET', '/admin/experts'),
+  adminCreateCompetency: (body: CompetencyFields) => request<AdminCompetency>('POST', '/admin/competencies', body),
+  adminUpdateCompetency: (id: string, body: Partial<CompetencyFields> & { enrollmentOpen?: boolean; archived?: boolean }) =>
+    request<AdminCompetency>('PATCH', `/admin/competencies/${encodeURIComponent(id)}`, body),
+  adminCompetencyStudents: (id: string) =>
+    request<AdminCompetencyStudent[]>('GET', `/admin/competencies/${encodeURIComponent(id)}/students`),
+  adminAssignExpert: (id: string, userId: string) =>
+    request<AdminCompetency>('PUT', `/admin/competencies/${encodeURIComponent(id)}/experts/${encodeURIComponent(userId)}`),
+  adminUnassignExpert: (id: string, userId: string) =>
+    request<AdminCompetency>('DELETE', `/admin/competencies/${encodeURIComponent(id)}/experts/${encodeURIComponent(userId)}`),
   verify: (number: string) => request<Verification>('GET', `/verify/${encodeURIComponent(number)}`),
 };

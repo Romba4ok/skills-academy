@@ -135,3 +135,71 @@ begin
          with check (user_id = nullif(current_setting(''app.user_id'', true), '''')::uuid)', t);
   end loop;
 end $$;
+
+-- Компетенции. Доступ только у владельца базы: сервер сам проверяет, кто что может видеть.
+create table if not exists competencies (
+  id                uuid primary key default gen_random_uuid(),
+  sector            text not null,
+  name_ru           text not null,
+  name_kk           text not null default '',
+  short_ru          text not null default '',
+  short_kk          text not null default '',
+  intro_ru          text not null default '',
+  intro_kk          text not null default '',
+  enrollment_open   boolean not null default true,
+  archived          boolean not null default false,
+  sort              int not null default 0,
+  created_at        timestamptz not null default now()
+);
+
+-- Эксперт закрепляется за компетенцией администратором; экспертов может быть несколько.
+create table if not exists competency_experts (
+  competency_id uuid not null references competencies on delete cascade,
+  user_id       uuid not null references users on delete cascade,
+  assigned_at   timestamptz not null default now(),
+  contact       text not null default '',
+  primary key (competency_id, user_id)
+);
+
+alter table competency_experts add column if not exists contact text not null default '';
+
+-- Студент состоит не более чем в одной компетенции (user_id — первичный ключ).
+create table if not exists competency_members (
+  user_id       uuid primary key references users on delete cascade,
+  competency_id uuid not null references competencies,
+  phone         text not null,
+  joined_at     timestamptz not null default now()
+);
+create index if not exists competency_members_by_competency on competency_members (competency_id);
+
+create table if not exists competency_files (
+  id            uuid primary key default gen_random_uuid(),
+  competency_id uuid not null references competencies on delete cascade,
+  name          text not null,
+  size          int not null,
+  year          int,
+  kind          text not null default 'other',
+  description   text not null default '',
+  data          bytea not null,
+  uploaded_by   uuid references users on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists competency_files_by_competency on competency_files (competency_id);
+-- у баз, созданных до появления видов материалов
+alter table competency_files add column if not exists kind text not null default 'other';
+
+-- Журнал выбора компетенций: запись, смена, смена только телефона.
+create table if not exists competency_log (
+  id            bigint generated always as identity primary key,
+  user_id       uuid not null references users on delete cascade,
+  competency_id uuid not null references competencies,
+  from_id       uuid references competencies,
+  action        text not null,
+  created_at    timestamptz not null default now()
+);
+
+alter table competencies enable row level security;
+alter table competency_experts enable row level security;
+alter table competency_members enable row level security;
+alter table competency_files enable row level security;
+alter table competency_log enable row level security;

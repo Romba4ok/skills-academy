@@ -3,8 +3,10 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import { percentOf } from '../shared/config';
+import { FILE_LIMITS } from '../shared/content/competencies';
 import { isRole, type Role, type UserState } from '../shared/types';
 import * as admin from './admin';
+import * as competencies from './competencies';
 import {
   SESSION_DAYS,
   checkPassword,
@@ -32,13 +34,17 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
   const publicUrl = options.publicUrl?.replace(/\/$/, '') || null;
 
   app.use('*', secureHeaders());
-  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024 }));
+  const limitJson = bodyLimit({ maxSize: 64 * 1024 });
+  const limitFile = bodyLimit({ maxSize: FILE_LIMITS.bytes + 4096, onError: () => { throw new ApiError('file_too_large'); } });
+  const isUpload = (c: Context) => c.req.method === 'POST' && /^\/api\/expert\/competencies\/[^/]+\/files$/.test(c.req.path);
+  app.use('/api/*', (c, next) => (isUpload(c) ? limitFile(c, next) : limitJson(c, next)));
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    // JSON-only защищает от CSRF: чужая HTML-форма такой запрос отправить не может
-    if (c.req.method !== 'GET' && !c.req.header('content-type')?.startsWith('application/json')) {
-      throw new ApiError('bad_request');
-    }
+    // Только JSON или загрузка файла со своим заголовком: чужая HTML-форма не может отправить ни то, ни другое,
+    // а свой заголовок кросс-доменный запрос без разрешения сервера отправить не вправе
+    const json = c.req.header('content-type')?.startsWith('application/json');
+    const upload = isUpload(c) && c.req.header('x-sa-upload') === '1';
+    if (c.req.method !== 'GET' && !json && !upload) throw new ApiError('bad_request');
     await next();
   });
 
@@ -65,11 +71,17 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     return value;
   };
   const withPublicUrl = (state: UserState) => ({ ...state, publicUrl });
+  // выбор компетенции хранится в таблицах без доступа роли skills_app, поэтому читается отдельно
+  const withCompetencies = async (state: UserState): Promise<UserState> => ({
+    ...state,
+    ...(await competencies.stateExtras(db, state.user.id)),
+  });
   const state = (userId: string) =>
     db.asUser(userId, async (c) => {
       await service.closeExpired(c, userId);
-      return withPublicUrl(await service.loadState(c, userId));
-    });
+      return service.loadState(c, userId);
+    }).then(async (s) => withPublicUrl(await withCompetencies(s)));
+  const fullState = async (s: UserState) => withPublicUrl(await withCompetencies(s));
 
   async function signIn(c: Context, userId: string) {
     setCookie(c, COOKIE, await createSession(db, userId), {
@@ -173,6 +185,110 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     return c.json(await admin.resetPassword(db, adminId, c.req.param('id')));
   });
 
+  // ───────────── компетенции ─────────────
+
+  app.get('/api/public/competencies', async (c) => c.json(await competencies.listPublic(db)));
+
+  app.get('/api/public/competencies/:id', async (c) => c.json(await competencies.getPublic(db, c.req.param('id'))));
+
+  app.get('/api/competencies', async (c) => c.json(await competencies.listCompetencies(db, await user(c))));
+
+  app.get('/api/competencies/:id', async (c) => c.json(await competencies.getCompetency(db, await user(c), c.req.param('id'))));
+
+  app.get('/api/competencies/:id/files/:fileId', async (c) => {
+    // гость может открыть только фото страницы: остальное readFile отклонит
+    const file = await competencies.readFile(db, await user(c).catch(() => null), c.req.param('id'), c.req.param('fileId'));
+    // Скачивание: браузер не открывает и не исполняет присланное экспертом. Исключение — фото страницы:
+    // это проверенное по содержимому растровое изображение, его можно показать на странице.
+    const inline = file.photo && c.req.query('inline') === '1';
+    return c.body(new Uint8Array(file.data), 200, {
+      'Content-Type': file.type,
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      'Content-Security-Policy': 'sandbox',
+      'X-Content-Type-Options': 'nosniff',
+    });
+  });
+
+  app.put('/api/me/competency', async (c) => {
+    const userId = await user(c);
+    const data = await body(c);
+    await competencies.joinCompetency(db, userId, String(data.competencyId ?? ''), data.phone);
+    return c.json(await state(userId));
+  });
+
+  app.get('/api/expert/competencies/:id', async (c) =>
+    c.json(await competencies.expertPanel(db, await user(c), c.req.param('id'))),
+  );
+
+  app.put('/api/expert/competencies/:id', async (c) => {
+    const userId = await user(c);
+    return c.json(await competencies.updateText(db, userId, c.req.param('id'), await body(c)));
+  });
+
+  app.put('/api/expert/competencies/:id/contact', async (c) => {
+    const userId = await user(c);
+    return c.json(await competencies.updateContact(db, userId, c.req.param('id'), await body(c)));
+  });
+
+  app.post('/api/expert/competencies/:id/files', async (c) => {
+    const userId = await user(c);
+    const header = (name: string) => {
+      try {
+        return decodeURIComponent(c.req.header(name) ?? '');
+      } catch {
+        throw new ApiError('bad_request');
+      }
+    };
+    const file = await competencies.addFile(db, userId, c.req.param('id'), {
+      name: header('x-file-name'),
+      year: header('x-file-year'),
+      kind: header('x-file-kind'),
+      description: header('x-file-description'),
+      data: Buffer.from(await c.req.arrayBuffer()),
+    });
+    return c.json(file);
+  });
+
+  app.delete('/api/expert/competencies/:id/files/:fileId', async (c) => {
+    await competencies.deleteFile(db, await user(c), c.req.param('id'), c.req.param('fileId'));
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/admin/competencies', async (c) => {
+    await adminUser(c);
+    return c.json(await competencies.adminList(db));
+  });
+
+  app.get('/api/admin/experts', async (c) => {
+    await adminUser(c);
+    return c.json(await competencies.expertCandidates(db));
+  });
+
+  app.post('/api/admin/competencies', async (c) => {
+    await adminUser(c);
+    return c.json(await competencies.adminCreate(db, await body(c)));
+  });
+
+  app.patch('/api/admin/competencies/:id', async (c) => {
+    await adminUser(c);
+    return c.json(await competencies.adminUpdate(db, c.req.param('id'), await body(c)));
+  });
+
+  app.get('/api/admin/competencies/:id/students', async (c) => {
+    await adminUser(c);
+    return c.json(await competencies.adminStudents(db, c.req.param('id')));
+  });
+
+  app.put('/api/admin/competencies/:id/experts/:userId', async (c) => {
+    const adminId = await adminUser(c);
+    return c.json(await competencies.adminAssign(db, adminId, c.req.param('id'), c.req.param('userId')));
+  });
+
+  app.delete('/api/admin/competencies/:id/experts/:userId', async (c) => {
+    const adminId = await adminUser(c);
+    return c.json(await competencies.adminUnassign(db, adminId, c.req.param('id'), c.req.param('userId')));
+  });
+
   app.get('/api/lessons/:role/:lessonId/quiz', async (c) =>
     c.json(await service.getQuiz(db, await user(c), role(c), c.req.param('lessonId'))),
   );
@@ -181,7 +297,7 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     const userId = await user(c);
     const data = await body(c);
     const out = await service.checkQuiz(db, userId, role(c), c.req.param('lessonId'), service.parseAnswers(data.answers));
-    return c.json({ result: out.result, state: withPublicUrl(out.state) });
+    return c.json({ result: out.result, state: await fullState(out.state) });
   });
 
   app.post('/api/exam/:role/start', async (c) => c.json(await service.startExam(db, await user(c), role(c))));
@@ -202,7 +318,7 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     const userId = await user(c);
     const data = await body(c);
     const out = await service.submitAttempt(db, userId, c.req.param('id'), service.parseAnswers(data.answers));
-    return c.json({ attempt: out.attempt, state: withPublicUrl(out.state) });
+    return c.json({ attempt: out.attempt, state: await fullState(out.state) });
   });
 
   // Публичная проверка сертификата по ссылке из QR-кода.

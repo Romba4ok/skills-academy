@@ -1,6 +1,6 @@
 /** Отдельная оболочка кабинета администратора по макету. */
 import { motion } from 'motion/react';
-import { Award, ChartColumnBig, ClipboardCheck, GraduationCap, KeyRound, LogOut, UsersRound } from 'lucide-react';
+import { ChartColumnBig, GraduationCap, KeyRound, LogOut, Shapes, UsersRound } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation } from 'react-router';
@@ -10,10 +10,17 @@ import { Brand, LangSwitch, Loading } from '../ui';
 const SECTIONS = [
   { to: '/admin', key: 'overview', icon: ChartColumnBig },
   { to: '/admin/learning', key: 'learning', icon: GraduationCap },
-  { to: '/admin/exams', key: 'exams', icon: ClipboardCheck },
-  { to: '/admin/certificates', key: 'certificates', icon: Award },
   { to: '/admin/people', key: 'people', icon: UsersRound },
+  { to: '/admin/competencies', key: 'competencies', icon: Shapes },
 ] as const;
+
+/** Обучение, экзамены и сертификаты — один пункт меню, внутри него вкладки (как у участников). */
+const LEARNING = [
+  { to: '/admin/learning', key: 'learning' },
+  { to: '/admin/exams', key: 'exams' },
+  { to: '/admin/certificates', key: 'certificates' },
+] as const;
+const inLearning = (pathname: string) => LEARNING.some((l) => l.to === pathname);
 
 export function AdminShell() {
   const { t } = useTranslation();
@@ -44,7 +51,7 @@ export function AdminShell() {
             to={{ pathname: to, search }}
             end
             className={({ isActive }) =>
-              `flex min-h-10 items-center gap-3 whitespace-nowrap rounded-2xl px-3 font-semibold transition-colors lg:min-h-12 lg:px-4 ${isActive ? 'bg-[#dfe9ff] text-brand-strong' : 'text-ink hover:bg-[#eef3ff]'}`
+              `flex min-h-10 items-center gap-3 whitespace-nowrap rounded-2xl px-3 font-semibold transition-colors lg:min-h-12 lg:px-4 ${isActive || (key === 'learning' && inLearning(pathname)) ? 'bg-[#dfe9ff] text-brand-strong' : 'text-ink hover:bg-[#eef3ff]'}`
             }
           >
             <Icon size={21} className="shrink-0 max-lg:hidden" aria-hidden />
@@ -83,6 +90,15 @@ export function AdminShell() {
         <div className="mb-3 hidden justify-end lg:flex"><LangSwitch /></div>
         {failed && <p role="alert" className="mb-3 font-semibold text-[#a3261b]">{t('errors.network')}</p>}
         <main id="main">
+          {inLearning(pathname) && (
+            <nav aria-label={t('stats.nav.learningTabs')} className="mb-4 flex flex-wrap gap-2">
+              {LEARNING.map(({ to, key }) => (
+                <NavLink key={key} to={{ pathname: to, search }} end className={({ isActive }) => `btn !min-h-11 !py-2 ${isActive ? 'btn-primary' : 'btn-ghost'}`}>
+                  {t(`stats.nav.${key}`)}
+                </NavLink>
+              ))}
+            </nav>
+          )}
           <motion.div key={pathname} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
             <Suspense fallback={<Loading />}><Outlet /></Suspense>
           </motion.div>

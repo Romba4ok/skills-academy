@@ -127,6 +127,8 @@ export async function loadState(c: Client, userId: string): Promise<UserState> {
       isAdmin: u.is_admin,
       mustChangePassword: u.must_change_password,
     },
+    competency: null,
+    expertOf: [],
     progress,
     attempts: attempts.rows.map(summary),
     certificates: certs.rows.map(

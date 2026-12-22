@@ -113,12 +113,123 @@ export interface AdminUserDetail extends AdminUser {
   certificates: Certificate[];
 }
 
+/** Выбранная студентом компетенция. */
+export interface MyCompetency {
+  id: string;
+  name: L;
+  phone: string;
+  joinedAt: string;
+}
+
 export interface UserState {
   user: User;
+  /** Только у конкурсанта, который уже выбрал компетенцию. */
+  competency: MyCompetency | null;
+  /** Компетенции, за которыми администратор закрепил этого эксперта. */
+  expertOf: { id: string; name: L }[];
   progress: Record<Role, Record<string, LessonProgress>>;
   attempts: AttemptSummary[];
   certificates: Certificate[];
   achievements: Partial<Record<AchievementKey, string>>;
+}
+
+/** Каталог для главной страницы: без экспертов и без каких-либо данных людей. */
+export interface PublicCompetency {
+  id: string;
+  sector: string;
+  name: L;
+  short: L;
+  enrollmentOpen: boolean;
+  coverId: string | null;
+}
+
+/** Страница компетенции для гостя: описание и фото, без экспертов и материалов. */
+export interface PublicCompetencyDetail extends PublicCompetency {
+  intro: L;
+  photos: CompetencyFile[];
+}
+
+export interface CompetencyExpert {
+  id: string;
+  fullName: string;
+  /** Контакт для студентов, его эксперт указывает сам; приходит только записанным студентам, экспертам и администратору. */
+  contact?: string;
+}
+
+/** Вид материала: план, учебный материал, задания прошлых лет, другое. */
+export type FileKind = 'photo' | 'plan' | 'materials' | 'tasks' | 'other';
+
+export interface CompetencyFile {
+  id: string;
+  kind: FileKind;
+  name: string;
+  size: number;
+  year: number | null;
+  description: string;
+  uploadedAt: string;
+}
+
+export interface Competency {
+  id: string;
+  sector: string;
+  name: L;
+  short: L;
+  /** Текст эксперта: что за компетенция и направления подготовки. */
+  intro: L;
+  enrollmentOpen: boolean;
+  archived: boolean;
+  experts: CompetencyExpert[];
+  /** Первое фото страницы: картинка карточки в каталоге. Если его нет, показывается значок категории. */
+  coverId: string | null;
+  /** Студент записан именно в эту компетенцию. */
+  mine: boolean;
+}
+
+export interface CompetencyDetail extends Competency {
+  /** Фото страницы видят все вошедшие, как и описание. */
+  photos: CompetencyFile[];
+  /** Материалы (без фото) видны записанным студентам и закреплённым экспертам; остальным — null. */
+  files: CompetencyFile[] | null;
+}
+
+export interface ExpertStudent {
+  id: string;
+  fullName: string;
+  login: string;
+  phone: string;
+  joinedAt: string;
+  lessonsDone: number;
+  lessonsTotal: number;
+  /** Лучший результат экзамена, %. */
+  best: number | null;
+  passed: boolean;
+  certified: boolean;
+}
+
+export interface ExpertPanel {
+  competency: Competency;
+  /** Мой контакт, который увидят записанные студенты. */
+  myContact: string;
+  files: CompetencyFile[];
+  students: ExpertStudent[];
+}
+
+export interface AdminCompetency extends Competency {
+  students: number;
+}
+
+export interface AdminCompetencyStudent {
+  id: string;
+  fullName: string;
+  login: string;
+  phone: string;
+  joinedAt: string;
+}
+
+export interface ExpertCandidate {
+  id: string;
+  fullName: string;
+  login: string;
 }
 
 export type ApiErrorCode =
@@ -136,6 +247,11 @@ export type ApiErrorCode =
   | 'locked'
   | 'exam_locked'
   | 'exam_finished'
+  | 'phone_invalid'
+  | 'enrollment_closed'
+  | 'file_too_large'
+  | 'file_type'
+  | 'too_many_files'
   | 'not_found'
   | 'server_error'
   | 'network';
