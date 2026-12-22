@@ -83,7 +83,7 @@ export function CompetencyLayout({ data, slots = {} }: { data: CompetencyDetail;
     <div className="mx-auto max-w-6xl space-y-6">
       <Reveal>
         <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#eef2ff] via-[#dceaff] to-[#e6defc] shadow-card">
-          <div className="grid items-center lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="grid grid-cols-[minmax(0,1fr)] items-center lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <div className="relative z-10 flex flex-col items-start gap-4 p-6 sm:p-9 lg:py-12">
               {slots.header}
               <p className="text-sm font-bold uppercase tracking-wide text-teal-ink">{sectorName(data.sector)[lang]}</p>
@@ -96,7 +96,7 @@ export function CompetencyLayout({ data, slots = {} }: { data: CompetencyDetail;
         </section>
       </Reveal>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]">
         <Reveal delay={0.05} className="space-y-6">
           <section className="card rounded-3xl p-6 sm:p-8" aria-labelledby="about-title">
             <h2 id="about-title" className="mb-4 text-2xl font-extrabold">{t('competencies.intro')}</h2>

@@ -16,12 +16,14 @@ interface Props {
   /** Без этого обработчика список показывается без переключателя отбора. */
   onStatus?: (status: PeopleStatus) => void;
   onOpen: (userId: string) => void;
+  /** Во вкладке «Сертификаты» нажатие на участника сразу показывает его сертификат, а не карточку. */
+  openCertificate?: boolean;
 }
 
 const matches = (person: Person, status: PeopleStatus) => status === 'all' || person.flags[status];
 const tag = 'rounded-full px-3 py-1 text-xs font-bold';
 
-export function People({ filter, status, onStatus, onOpen }: Props) {
+export function People({ filter, status, onStatus, onOpen, openCertificate = false }: Props) {
   const { t } = useTranslation();
   const { lang } = useLang();
   const { people, error, retry } = usePeople(filter);
@@ -88,7 +90,7 @@ export function People({ filter, status, onStatus, onOpen }: Props) {
       <ul className="space-y-2">
         {shown.map((p) => (
           <li key={`${p.userId}:${p.role}`} data-person={p.login} className="card flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
-            <button type="button" data-open onClick={() => onOpen(p.userId)} className="flex min-w-56 flex-1 items-center gap-2 text-left">
+            <button type="button" data-open onClick={() => (openCertificate && p.certificates[0] ? setCertificate(p.certificates[0]) : onOpen(p.userId))} className="flex min-w-56 flex-1 items-center gap-2 text-left">
               <span className="min-w-0">
                 <strong className="block text-lg leading-snug">{p.fullName}</strong>
                 <span className="block break-all text-sm text-muted">{p.login}{p.role ? ` · ${t(`roles.${p.role}`)}` : ''}</span>

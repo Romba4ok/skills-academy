@@ -243,7 +243,7 @@ function BannerControls({ item, onChange }: { item: AdminCompetency; onChange: (
       </button>
       <label>
         <span className="sr-only">{t('competencies.admin.sector')}</span>
-        <select className={`${pill} bg-white text-ink`} value={item.sector} onChange={(e) => void patch({ sector: e.target.value })}>
+        <select className={`${pill} max-w-full bg-white text-ink`} value={item.sector} onChange={(e) => void patch({ sector: e.target.value })}>
           {SECTORS.map((s) => <option key={s.id} value={s.id}>{s.name[lang]}</option>)}
           {!SECTORS.some((s) => s.id === item.sector) && <option value={item.sector}>{sectorName(item.sector)[lang]}</option>}
         </select>
@@ -259,7 +259,6 @@ function BannerControls({ item, onChange }: { item: AdminCompetency; onChange: (
 function Experts({ item, onChange }: { item: AdminCompetency; onChange: (c: AdminCompetency) => void }) {
   const { t } = useTranslation();
   const [candidates, setCandidates] = useState<ExpertCandidate[] | null>(null);
-  const [pick, setPick] = useState('');
   const [error, setError] = useState<ApiErrorCode | null>(null);
 
   useEffect(() => {
@@ -272,7 +271,6 @@ function Experts({ item, onChange }: { item: AdminCompetency; onChange: (c: Admi
     setError(null);
     try {
       onChange(await action());
-      setPick('');
     } catch (e) {
       setError(errorCode(e));
     }
@@ -284,9 +282,9 @@ function Experts({ item, onChange }: { item: AdminCompetency; onChange: (c: Admi
       {item.experts.length ? (
         <ul className="flex flex-wrap gap-2">
           {item.experts.map((e) => (
-            <li key={e.id} className="flex items-center gap-1 rounded-full bg-[#e6eeff] py-1 pl-4 pr-1 font-semibold">
-              {e.fullName}
-              <button type="button" onClick={() => void run(() => api.adminUnassignExpert(item.id, e.id))} aria-label={t('competencies.admin.unassign', { name: e.fullName })} className="grid size-8 place-items-center rounded-full hover:bg-white">
+            <li key={e.id} className="flex max-w-full items-center gap-1 rounded-3xl bg-[#e6eeff] py-1 pl-4 pr-1 font-semibold">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{e.fullName}</span>
+              <button type="button" onClick={() => void run(() => api.adminUnassignExpert(item.id, e.id))} aria-label={t('competencies.admin.unassign', { name: e.fullName })} className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-white">
                 <X size={16} aria-hidden />
               </button>
             </li>
@@ -294,16 +292,20 @@ function Experts({ item, onChange }: { item: AdminCompetency; onChange: (c: Admi
         </ul>
       ) : <p className="text-muted">{t('competencies.admin.expertsNone')}</p>}
       {candidates && (free.length ? (
-        <div className="flex flex-wrap gap-3">
-          <label className="min-w-60 flex-1">
-            <span className="sr-only">{t('competencies.admin.addExpert')}</span>
-            <select className="field" value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="">{t('competencies.admin.pickExpert')}</option>
-              {free.map((c) => <option key={c.id} value={c.id}>{c.fullName} ({c.login})</option>)}
-            </select>
-          </label>
-          <button type="button" className="btn btn-primary" disabled={!pick} onClick={() => void run(() => api.adminAssignExpert(item.id, pick))}>{t('competencies.admin.addExpert')}</button>
-        </div>
+        // список с кнопками вместо выпадающего: длинные имена переносятся и не выходят за окно
+        <ul className="max-h-72 space-y-2 overflow-y-auto pr-1" aria-label={t('competencies.admin.pickExpert')}>
+          {free.map((c) => (
+            <li key={c.id} data-candidate={c.login} className="flex items-center gap-3 rounded-2xl bg-[#f3f6ff] p-3">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <strong className="block leading-snug">{c.fullName}</strong>
+                <span className="block text-sm text-muted">{c.login}</span>
+              </span>
+              <button type="button" className="btn btn-primary !min-h-10 shrink-0 !py-2" aria-label={`${t('competencies.admin.addExpert')}: ${c.fullName}`} onClick={() => void run(() => api.adminAssignExpert(item.id, c.id))}>
+                {t('competencies.admin.addExpert')}
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : !item.experts.length && <p className="text-sm text-muted">{t('competencies.admin.noCandidates')}</p>)}
       {error && <p role="alert" className="font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
     </section>

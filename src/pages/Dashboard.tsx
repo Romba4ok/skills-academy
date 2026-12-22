@@ -177,7 +177,7 @@ export default function Dashboard({ section }: { section: Section }) {
           {section === 'certificates' && !invalid && (
             <>
               <h2 className="pt-2 text-xl font-extrabold">{t('people.certified')}</h2>
-              <People filter={{ from, to, role }} status="certified" onOpen={open} />
+              <People filter={{ from, to, role }} status="certified" onOpen={open} openCertificate />
             </>
           )}
         </>

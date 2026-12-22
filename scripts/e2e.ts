@@ -478,6 +478,10 @@ async function people(page: Page) {
   await page.getByRole('link', { name: ru.stats.nav.certificates, exact: true }).click();
   await page.locator('[data-person] [data-view]').first().waitFor();
   check((await page.locator('[data-person] [data-view]').count()) === 2, 'в разделе «Сертификаты» должно быть два сертификата');
+  // нажатие на участника во вкладке «Сертификаты» сразу показывает сертификат, а не карточку
+  await page.locator('[data-person] [data-open]').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: ru.cert.download }).waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: ru.nav.close }).click();
   await shot(page, 'certificates-list');
   await page.getByRole('link', { name: ru.stats.nav.overview, exact: true }).click();
   console.log('  участники: списки и просмотр сертификата');
@@ -587,11 +591,10 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   await boss.page.getByRole('button', { name: ru.competencies.admin.pickExpertBtn }).click();
   const dialog = boss.page.getByRole('dialog');
   await dialog.getByRole('heading', { name: ru.competencies.admin.expertsTitle }).first().waitFor();
-  const expertValue = await dialog.locator('option', { hasText: 'expert.e2e' }).getAttribute('value');
-  check(Boolean(expertValue), 'эксперт не найден в списке для закрепления');
-  check(!(await dialog.locator('option', { hasText: 'competitor.e2e' }).count()), 'студент попал в список экспертов');
-  await dialog.locator('select', { hasText: 'expert.e2e' }).selectOption(expertValue!);
-  await dialog.getByRole('button', { name: ru.competencies.admin.addExpert, exact: true }).click();
+  const candidate = dialog.locator('[data-candidate="expert.e2e"]');
+  await candidate.waitFor();
+  check(!(await dialog.locator('[data-candidate="competitor.e2e"]').count()), 'студент попал в список экспертов');
+  await candidate.getByRole('button').click();
   await dialog.getByRole('button', { name: ru.competencies.admin.unassign.replace('{{name}}', 'Әбілқайыр Нұрғиса Қайратұлы') }).waitFor();
   await shot(boss.page, 'admin-competency-experts', false);
   await dialog.getByRole('button', { name: ru.nav.close }).click();

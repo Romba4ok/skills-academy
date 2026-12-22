@@ -29,11 +29,12 @@ export function FileList({ competencyId, files, onRemove, compact = false }: { c
         return (
           <section key={kind} aria-labelledby={`kind-${kind}`}>
             <h3 id={`kind-${kind}`} className={`mb-3 font-extrabold ${compact ? 'text-base' : 'text-lg'}`}>{t(`competencies.kinds.${kind}`)}</h3>
-            <ul className={`grid gap-3 ${compact ? '' : 'sm:grid-cols-2 xl:grid-cols-3'}`}>
+            {/* колонки minmax(0,1fr): длинное имя файла не раздувает карточку */}
+            <ul className={`grid gap-3 ${compact ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)] sm:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(3,minmax(0,1fr))]'}`}>
               {group.map((f) => {
                 const { Icon, tint, label } = formatOf(f.name);
                 return (
-                  <li key={f.id} className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-4 shadow-[0_6px_18px_rgba(53,108,255,0.06)] transition-shadow hover:shadow-[0_10px_26px_rgba(53,108,255,0.12)]">
+                  <li key={f.id} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-white p-4 shadow-[0_6px_18px_rgba(53,108,255,0.06)] transition-shadow hover:shadow-[0_10px_26px_rgba(53,108,255,0.12)]">
                     <div className="flex items-start gap-3">
                       {f.kind === 'photo' ? (
                         <img src={photoUrl(competencyId, f.id)} alt="" loading="lazy" className="size-12 shrink-0 rounded-xl object-cover" />
@@ -41,13 +42,13 @@ export function FileList({ competencyId, files, onRemove, compact = false }: { c
                         <span className={`grid size-12 shrink-0 place-items-center rounded-xl ${tint}`}><Icon size={24} aria-hidden /></span>
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="break-words font-bold leading-snug">{f.name}</p>
+                        <p className="font-bold leading-snug [overflow-wrap:anywhere]">{f.name}</p>
                         <p className="mt-0.5 text-sm text-muted">
                           {[label, formatSize(f.size), f.year ? t('competencies.yearOf', { year: f.year }) : null].filter(Boolean).join(' · ')}
                         </p>
                       </div>
                     </div>
-                    {f.description && <p className="break-words text-sm text-ink/80">{f.description}</p>}
+                    {f.description && <p className="text-sm text-ink/80 [overflow-wrap:anywhere]">{f.description}</p>}
                     <div className="mt-auto flex flex-wrap gap-2">
                       <a href={fileUrl(competencyId, f.id)} download className="btn btn-primary !min-h-10 !py-2">
                         <Download size={17} aria-hidden />{t('competencies.download')}
