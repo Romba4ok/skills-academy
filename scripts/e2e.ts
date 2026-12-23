@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { chromium, type Page } from 'playwright-core';
 import { lessonIdsOf } from '../shared/content/courses';
+import { QUIZ } from '../shared/content/quiz';
 import type { Lang, Role } from '../shared/types';
 import { EXAM_BANK, lessonQuestions, type BankQuestion } from '../server/questions';
 import { kk } from '../src/i18n/kk';
@@ -640,6 +641,16 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   check(Boolean(await visitor.page.getByText(ru.competencies.guestHint).count()), 'гостю не показана подсказка о входе');
   await shot(visitor.page, 'guest-competencies');
   await responsive(visitor.page, 'guest-competencies');
+  // «Узнай своё направление»: вопросы по одному, затем подходящие компетенции из текущего списка
+  await visitor.page.getByRole('button', { name: ru.competencies.quiz.start }).click();
+  const quiz = visitor.page.getByRole('dialog');
+  for (const _ of QUIZ) {
+    await quiz.locator('[data-quiz-option]').first().click();
+  }
+  await quiz.locator('[data-quiz-result]').first().waitFor();
+  check((await quiz.locator('[data-quiz-result]').count()) >= 1, 'тест направления ничего не подобрал');
+  await shot(visitor.page, 'guest-quiz-result', false);
+  await quiz.getByRole('button', { name: ru.nav.close }).click();
   await visitor.page.getByRole('link', { name: ru.competencies.details }).first().click();
   await visitor.page.getByRole('link', { name: ru.competencies.guestJoin }).first().waitFor();
   await shot(visitor.page, 'guest-competency-page');
@@ -708,6 +719,13 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   check(file.suggestedFilename() === 'задания-2025.pdf', `имя скачанного файла: ${file.suggestedFilename()}`);
   await shot(s, 'competency-page');
   await responsive(s, 'competency-page');
+  // в профиле видна компетенция, телефон меняется без смены компетенции
+  await s.goto(`${BASE}/profile`);
+  await s.getByText(name).first().waitFor();
+  await s.locator('input[name=phone]').fill('+7 702 000 00 00');
+  await s.locator('form', { has: s.locator('input[name=phone]') }).getByRole('button', { name: ru.common.save, exact: true }).click();
+  await s.getByText(ru.common.saved).first().waitFor();
+  await shot(s, 'profile-competency');
   await student.context.close();
   console.log('  компетенции: студент сменил компетенцию, видит страницу и материалы');
 
@@ -717,7 +735,7 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   await again.page.waitForURL((u) => !u.pathname.startsWith('/auth'));
   await again.page.goto(`${BASE}/expert`);
   await again.page.getByRole('button', { name: new RegExp(kk.competencies.expert.tabs.students) }).click();
-  await again.page.getByText('+7 701 123 45 67').waitFor();
+  await again.page.getByText('+7 702 000 00 00').waitFor();
   await shot(again.page, 'kk-expert-students');
   await responsive(again.page, 'kk-expert-students');
   await again.context.close();

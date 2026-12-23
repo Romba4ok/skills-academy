@@ -98,6 +98,18 @@ describe('компетенции', () => {
     // 12 компетенций набора, страницы заполнены вводным текстом на обоих языках
     expect(list.map((c) => c.name.ru)).toContain('Информационная безопасность');
     expect(list.every((c) => c.intro.ru.length > 100 && c.intro.kk.length > 100 && c.short.ru && c.short.kk)).toBe(true);
+    // карточка уже называется «О компетенции», первым заголовком текста это не повторяется
+    expect(list.some((c) => c.intro.ru.startsWith('## О компетенции') || c.intro.kk.startsWith('## Құзыреттілік туралы'))).toBe(false);
+  });
+
+  it('повторный заголовок в начале текста убирается при запуске один раз', async () => {
+    const id = (await db.pool.query<{ id: string }>(`select id from competencies where name_ru = 'Разработка мобильных приложений'`)).rows[0]!.id;
+    const before = (await db.pool.query<{ intro_ru: string }>('select intro_ru from competencies where id = $1', [id])).rows[0]!.intro_ru;
+    await db.pool.query(`update competencies set intro_ru = '## О компетенции' || chr(10) || intro_ru where id = $1`, [id]);
+    await db.pool.query(`delete from app_secrets where name = 'competency_intro_heading'`);
+    await createDb((db as any).pool.options.connectionString).then((d) => d.close());
+    const after = (await db.pool.query<{ intro_ru: string }>('select intro_ru from competencies where id = $1', [id])).rows[0]!.intro_ru;
+    expect(after).toBe(before);
   });
 
   it('старый список не удаляется, а уходит в архив; тексты экспертов не затираются', async () => {
@@ -320,6 +332,21 @@ describe('компетенции', () => {
       expect(mine.files!.every((f) => f.kind !== 'photo')).toBe(true);
       const doc = await expert.upload(path, pdf, { name: 'план.pdf', kind: 'plan' });
       expect((await outsider.raw(`/competencies/${target()}/files/${doc.data.id}`)).status).toBe(403);
+      // гость без входа видит описание и фото, но не экспертов, контакты и материалы
+      const guest = session();
+      const list = (await guest('GET', '/public/competencies')).data as Record<string, unknown>[];
+      expect(list.length).toBeGreaterThan(0);
+      expect(list.every((c) => !('experts' in c) && !('intro' in c))).toBe(true);
+      const page = await guest('GET', `/public/competencies/${target()}`);
+      expect(page.status).toBe(200);
+      expect(page.data.photos.map((p: { id: string }) => p.id)).toContain(ok.data.id);
+      expect(page.data.experts).toBeUndefined();
+      expect(page.data.files).toBeUndefined();
+      expect(JSON.stringify(page.data)).not.toContain('@');
+      expect((await guest.raw(`/competencies/${target()}/files/${ok.data.id}?inline=1`)).status).toBe(200);
+      expect((await guest.raw(`/competencies/${target()}/files/${doc.data.id}`)).status).toBe(401);
+      expect((await guest('GET', `/competencies/${target()}`)).status).toBe(401);
+      expect((await guest('GET', '/public/competencies/not-a-uuid')).status).toBe(404);
       expect((await expert('DELETE', `${path}/${ok.data.id}`)).status).toBe(200);
       expect((await expert('DELETE', `${path}/${doc.data.id}`)).status).toBe(200);
     });
@@ -374,15 +401,16 @@ describe('компетенции', () => {
       expect(log.rows[0].a).toEqual(expect.arrayContaining(['assign_expert', 'unassign_expert']));
     });
 
-    it('смена роли студента на эксперта не делает его экспертом компетенции', async () => {
+    it('выбранную роль сменить нельзя: студент остаётся студентом своей компетенции', async () => {
       const api = await signUp('stud9', 'competitor');
       await api('PUT', '/me/competency', { competencyId: target(), phone: PHONE });
-      await api('PATCH', '/me', { role: 'expert' });
+      expect((await api('PATCH', '/me', { role: 'expert' })).status).toBe(200);
       const me = (await api('GET', '/me')).data as UserState;
-      expect(me.competency).toBeNull();
+      expect(me.user.role).toBe('competitor');
+      expect(me.competency?.id).toBe(target());
       expect(me.expertOf).toEqual([]);
       const panel = (await expert('GET', `/expert/competencies/${target()}`)).data as ExpertPanel;
-      expect(panel.students.some((s) => s.login === 'stud9')).toBe(false);
+      expect(panel.students.some((s) => s.login === 'stud9')).toBe(true);
     });
   });
 });

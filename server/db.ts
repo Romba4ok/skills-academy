@@ -64,6 +64,13 @@ export async function createDb(connectionString: string): Promise<Db> {
       await c.query('update competencies set archived = true where name_ru <> all($1::text[])', [SEED_COMPETENCIES.map((x) => x.name.ru)]);
       await c.query(`insert into app_secrets (name, value) values ('competency_list_2', '1')`);
     }
+    // Карточка уже называется «О компетенции»: такой же первый заголовок в тексте повторял её. Один раз убираем повтор.
+    const heading = await c.query(`select 1 from app_secrets where name = 'competency_intro_heading'`);
+    if (!heading.rowCount) {
+      await c.query(`update competencies set intro_ru = substr(intro_ru, length('## О компетенции') + 2) where intro_ru like '## О компетенции' || chr(10) || '%'`);
+      await c.query(`update competencies set intro_kk = substr(intro_kk, length('## Құзыреттілік туралы') + 2) where intro_kk like '## Құзыреттілік туралы' || chr(10) || '%'`);
+      await c.query(`insert into app_secrets (name, value) values ('competency_intro_heading', '1')`);
+    }
     await c.query(
       `insert into app_secrets (name, value) values ('option_ids', $1) on conflict do nothing`,
       [randomBytes(32).toString('hex')],

@@ -162,9 +162,9 @@ export function PublicLayout({ padded = false }: { padded?: boolean } = {}) {
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
           <Brand />
-          <nav aria-label={t('nav.main')} className="order-3 flex w-full justify-center gap-0.5 text-sm sm:gap-1 md:order-none md:w-auto md:text-base">
+          <nav aria-label={t('nav.main')} className="order-3 flex w-full flex-wrap justify-center gap-0.5 text-sm sm:gap-1 md:order-none md:w-auto md:text-base">
             <NavLink to="/" end className={link}>{t('nav.home')}</NavLink>
-            <NavLink to="/course" className={link}>{t('nav.learning')}</NavLink>
+            <NavLink to="/course" className={link}>{t('nav.training')}</NavLink>
             <NavLink to="/rules" className={link}>{t('nav.rules')}</NavLink>
             <NavLink to="/competencies/all" className={link}>{t('nav.competencies')}</NavLink>
           </nav>

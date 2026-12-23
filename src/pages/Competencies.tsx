@@ -1,11 +1,13 @@
 import { AnimatePresence } from 'motion/react';
-import { CircleCheck, Search, UserRound } from 'lucide-react';
+import { CircleCheck, Search, Sparkles, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
+import { QUIZ } from '../../shared/content/quiz';
 import { SECTORS, sectorShort } from '../../shared/content/competencies';
 import type { ApiErrorCode, Competency } from '../../shared/types';
 import { CompetencyArt } from '../components/competencies/CompetencyArt';
+import { DirectionQuiz } from '../components/competencies/DirectionQuiz';
 import { CompetencyCard } from '../components/competencies/CompetencyCard';
 import { JoinDialog } from '../components/competencies/JoinDialog';
 import { ErrorState, Loading, Reveal } from '../components/ui';
@@ -34,6 +36,7 @@ export default function Competencies() {
   // с главной можно прийти сразу в нужную категорию: /competencies/all?category=…
   const [sector, setSector] = useState(params.get('category') ?? 'all');
   const [target, setTarget] = useState<Competency | null>(null);
+  const [quiz, setQuiz] = useState(false);
 
   const load = useCallback(() => {
     setError(null);
@@ -54,6 +57,9 @@ export default function Competencies() {
     const known = SECTORS.map((s) => s.id as string);
     return [...known.filter((id) => present.has(id)), ...[...present].filter((id) => !known.includes(id))];
   }, [list]);
+
+  // гостю сначала нужен аккаунт, вошедший конкурсант сразу записывается
+  const choose = (item: Competency) => (guest ? navigate(`/auth?next=${encodeURIComponent(`/competencies/${item.id}`)}`) : setTarget(item));
 
   if (error) return <ErrorState code={error} onRetry={load} />;
   if (!list) return <Loading />;
@@ -84,6 +90,18 @@ export default function Competencies() {
         <Reveal className="card bg-gradient-to-br from-white to-[#fff3e4] p-5">
           <h2 className="text-xl font-extrabold">{t('competencies.startTitle')}</h2>
           <p className="mt-1 max-w-3xl">{t('competencies.startText')}</p>
+        </Reveal>
+      )}
+
+      {/* тест нужен тем, кто ещё выбирает: гостю и конкурсанту без компетенции */}
+      {student && !chosen && (
+        <Reveal className="card flex flex-wrap items-center gap-4 bg-gradient-to-br from-[#eef3ff] to-[#e6faf7] p-5">
+          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-white text-brand-strong shadow-card"><Sparkles size={24} aria-hidden /></span>
+          <div className="min-w-0 flex-1 basis-64">
+            <h2 className="text-lg font-extrabold">{t('competencies.quiz.cta')}</h2>
+            <p className="text-muted">{t('competencies.quiz.ctaText', { n: QUIZ.length })}</p>
+          </div>
+          <button type="button" className="btn btn-primary" onClick={() => setQuiz(true)}>{t('competencies.quiz.start')}</button>
         </Reveal>
       )}
 
@@ -148,12 +166,20 @@ export default function Competencies() {
               canChoose={student}
               hideExperts={guest}
               switching={Boolean(chosen)}
-              onChoose={(item) => (guest ? navigate(`/auth?next=${encodeURIComponent(`/competencies/${item.id}`)}`) : setTarget(item))}
+              onChoose={choose}
             />)}
         </AnimatePresence>
       </ul>
 
       <JoinDialog target={target} current={chosen} onClose={() => setTarget(null)} />
+      <DirectionQuiz
+        open={quiz}
+        onClose={() => setQuiz(false)}
+        // подбираем только из тех, куда сейчас можно записаться
+        list={list.filter((c) => c.enrollmentOpen && !c.archived)}
+        canChoose={student}
+        onChoose={choose}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { LogOut } from 'lucide-react';
+import { ArrowRight, LogOut } from 'lucide-react';
+import { Link } from 'react-router';
 import { PasswordForm } from '../components/PasswordForm';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +8,7 @@ import { ACHIEVEMENTS, ROLES, type ApiErrorCode } from '../../shared/types';
 import { Badge } from '../components/art';
 import { LangSwitch, Reveal } from '../components/ui';
 import { formatDate, useLang } from '../i18n';
+import { formatPhone, pickText } from '../lib/competency';
 import { api, errorCode, type State } from '../lib/api';
 import { useStore } from '../lib/store';
 
@@ -75,19 +77,12 @@ export default function Profile() {
           {saved && <span role="status" className="pb-3 font-bold text-teal-ink">✓ {t('common.saved')}</span>}
         </form>
         <p><span className="font-semibold">{t('profile.login')}:</span> {user.login}</p>
-        <fieldset>
-          <legend className="mb-1 font-semibold">{t('profile.program')}</legend>
-          <div className="flex flex-wrap gap-3">
-            {ROLES.map((r) => (
-              <button key={r} type="button" aria-pressed={user.role === r} onClick={() => void run(() => api.updateMe({ role: r }))} className={`btn ${user.role === r ? 'btn-primary' : 'btn-ghost'}`}>
-                {t(`roles.${r}`)}
-              </button>
-            ))}
-          </div>
-          <p className="mt-2 text-sm text-muted">{t('profile.programHint')}</p>
-        </fieldset>
+        {/* программа выбирается один раз, при регистрации, и в профиле не меняется */}
+        {user.role && <p><span className="font-semibold">{t('profile.program')}:</span> {t(`roles.${user.role}`)}</p>}
         <div className="flex items-center gap-3"><span className="font-semibold">{t('nav.language')}</span><LangSwitch /></div>
       </Reveal>
+
+      {user.role === 'competitor' && state!.competency && <CompetencyCard key={state!.competency.id} />}
 
       <Reveal delay={0.08} className="card p-6">
         <h2 className="mb-3 text-xl font-extrabold">{t('profile.stats')}</h2>
@@ -126,5 +121,53 @@ export default function Profile() {
         <LogOut size={18} aria-hidden />{t('profile.logout')}
       </button>
     </div>
+  );
+}
+
+/** Компетенция студента и его телефон: номер можно поменять, не меняя компетенцию. */
+function CompetencyCard() {
+  const { t } = useTranslation();
+  const { lang } = useLang();
+  const { state, apply } = useStore();
+  const mine = state!.competency!;
+  const [phone, setPhone] = useState(formatPhone(mine.phone));
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<ApiErrorCode | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      apply(await api.chooseCompetency(mine.id, phone));
+      setSaved(true);
+    } catch (e) {
+      setError(errorCode(e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Reveal delay={0.04} className="card space-y-4 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-extrabold">{t('nav.expert')}</h2>
+          <p className="mt-1 font-bold text-brand-strong [overflow-wrap:anywhere]">{pickText(mine.name, lang)}</p>
+          <p className="text-sm text-muted">{t('profile.joinedAt', { date: formatDate(mine.joinedAt, lang) })}</p>
+        </div>
+        <Link to={`/competencies/${mine.id}`} className="btn btn-ghost !min-h-10 !py-2">{t('profile.openCompetency')}<ArrowRight size={17} aria-hidden /></Link>
+      </div>
+      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-3">
+        <label className="min-w-60 flex-1">
+          <span className="mb-1 block font-semibold">{t('competencies.join.phone')}</span>
+          <input className="field" name="phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={(e) => { setPhone(e.target.value); setSaved(false); }} />
+        </label>
+        <button type="submit" className="btn btn-primary" disabled={busy || phone.replace(/[^\d+]/g, '') === mine.phone}>{t('common.save')}</button>
+        {saved && <span role="status" className="pb-3 font-bold text-teal-ink">✓ {t('common.saved')}</span>}
+      </form>
+      <p className="text-sm text-muted">{t('competencies.join.privacy')}</p>
+      {error && <p role="alert" className="rounded-xl bg-[#ffe9e6] p-3 font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
+    </Reveal>
   );
 }

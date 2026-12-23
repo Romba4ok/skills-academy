@@ -138,7 +138,8 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     const nextRole = data.role === undefined ? null : data.role;
     if (nextRole !== null && !isRole(nextRole)) throw new ApiError('bad_request');
     await db.asUser(userId, (client) =>
-      client.query('update users set full_name = coalesce($2, full_name), role = coalesce($3, role) where id = $1', [
+      // роль задаётся один раз: выбранную уже не поменять, иначе студент обходил бы правила своей программы
+      client.query('update users set full_name = coalesce($2, full_name), role = coalesce(role, $3) where id = $1', [
         userId,
         fullName,
         nextRole,
