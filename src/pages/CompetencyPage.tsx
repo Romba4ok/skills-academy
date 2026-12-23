@@ -30,7 +30,7 @@ export default function CompetencyPage() {
     setData(null);
     // гость видит описание и фото; эксперты, контакты и материалы — после входа и записи
     (guest
-      ? api.publicCompetency(id).then((p): CompetencyDetail => ({ ...p, archived: false, experts: [], mine: false, files: null }))
+      ? api.publicCompetency(id).then((p): CompetencyDetail => ({ ...p, archived: false, experts: [], mine: false, files: null, links: null }))
       : api.competency(id)
     ).then(setData, (e) => setError(errorCode(e)));
   }, [id, guest]);

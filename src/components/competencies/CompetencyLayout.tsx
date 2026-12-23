@@ -2,9 +2,11 @@ import { Check, Lock, MessageCircle } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { sectorName } from '../../../shared/content/competencies';
-import type { CompetencyDetail, CompetencyExpert, CompetencyFile } from '../../../shared/types';
+import type { CompetencyDetail, CompetencyExpert, CompetencyFile, CompetencyLink } from '../../../shared/types';
+import { CalendarCard } from './Calendar';
+import { LinkList } from './LinkList';
 import { useLang } from '../../i18n';
-import { contactLink, pickText } from '../../lib/competency';
+import { contactLink, formatPhone, pickText } from '../../lib/competency';
 import { Reveal } from '../ui';
 import { CompetencyArt } from './CompetencyArt';
 import { EmptyFolder, FileList } from './FileList';
@@ -29,7 +31,7 @@ function ExpertCard({ expert, index, showContact }: { expert: CompetencyExpert; 
         </span>
         <div className="min-w-0">
           <p className="break-words text-lg font-extrabold leading-snug">{expert.fullName}</p>
-          {showContact && expert.contact && <p className="select-all break-words text-sm"><span className="text-muted">{t('competencies.contact')}: </span>{expert.contact}</p>}
+          {showContact && expert.contact && <p className="select-all break-words text-sm"><span className="text-muted">{t('competencies.contact')}: </span>{formatPhone(expert.contact)}</p>}
           {showContact && !expert.contact && <p className="text-sm text-muted">{t('competencies.noContact')}</p>}
         </div>
       </div>
@@ -55,10 +57,10 @@ export interface LayoutSlots {
   shortField?: ReactNode;
   /** Вместо текста «О компетенции»: редактор эксперта. */
   introField?: ReactNode;
-  /** Под карточками экспертов: поле «мой контакт». */
-  contactField?: ReactNode;
   /** Режим эксперта: все материалы (с фото) с кнопками удаления и форма загрузки. */
-  manage?: { files: CompetencyFile[]; onRemove: (id: string) => void; uploader: ReactNode };
+  manage?: { files: CompetencyFile[]; onRemove: (id: string) => void; uploader: ReactNode; links: CompetencyLink[]; onRemoveLink: (id: string) => void; linkForm: ReactNode };
+  /** Календарь с формой добавления (у эксперта и администратора). */
+  calendar?: ReactNode;
   /** Название страницы: у администратора правится прямо в баннере. */
   titleField?: ReactNode;
   /** Кнопка под списком экспертов (у администратора — «Выбрать эксперта»). */
@@ -79,6 +81,8 @@ export function CompetencyLayout({ data, slots = {} }: { data: CompetencyDetail;
   const intro = pickText(data.intro, lang);
   const unlocked = data.files !== null;
   const showContacts = slots.showContacts ?? unlocked;
+  // материалы — это файлы и ссылки вместе
+  const count = slots.manage ? slots.manage.files.length + slots.manage.links.length : (data.files?.length ?? 0) + (data.links?.length ?? 0);
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <Reveal>
@@ -123,29 +127,35 @@ export function CompetencyLayout({ data, slots = {} }: { data: CompetencyDetail;
             ) : <p className="text-muted">{t('competencies.noExperts')}</p>}
             {!unlocked && data.experts.length > 0 && <p className="mt-3 text-sm text-muted">{t('competencies.contactLocked')}</p>}
             {slots.expertsAction && <div className="mt-4">{slots.expertsAction}</div>}
-            {slots.contactField && <div className="mt-4">{slots.contactField}</div>}
           </section>
+
+          {slots.calendar ?? <CalendarCard events={data.events} />}
 
           <section className="card rounded-3xl p-6" aria-labelledby="materials-title">
             <h2 id="materials-title" className="mb-4 text-2xl font-extrabold">
               {t('competencies.materials')}
-              {(slots.manage ? slots.manage.files.length : data.files?.length) ? (
-                <span className="ml-2 text-lg font-bold text-muted">{slots.manage ? slots.manage.files.length : data.files!.length}</span>
-              ) : null}
+              {count ? <span className="ml-2 text-lg font-bold text-muted">{count}</span> : null}
             </h2>
             {slots.manage ? (
               <div className="space-y-5">
                 {slots.manage.uploader}
-                {slots.manage.files.length ? (
-                  <FileList compact competencyId={data.id} files={slots.manage.files} onRemove={slots.manage.onRemove} />
+                {slots.manage.linkForm}
+                {count ? (
+                  <>
+                    <LinkList links={slots.manage.links} onRemove={slots.manage.onRemoveLink} />
+                    <FileList compact competencyId={data.id} files={slots.manage.files} onRemove={slots.manage.onRemove} />
+                  </>
                 ) : (
                   <EmptyFolder text={t('competencies.materialsEmpty')} />
                 )}
               </div>
             ) : data.files === null ? (
               <p className="flex items-center gap-3 rounded-2xl bg-[#eef1f8] p-4 text-muted"><Lock size={20} aria-hidden />{t('competencies.materialsLocked')}</p>
-            ) : data.files.length ? (
-              <FileList compact competencyId={data.id} files={data.files} />
+            ) : count ? (
+              <div className="space-y-7">
+                <LinkList links={data.links ?? []} />
+                <FileList compact competencyId={data.id} files={data.files} />
+              </div>
             ) : (
               <EmptyFolder text={t('competencies.materialsEmpty')} />
             )}

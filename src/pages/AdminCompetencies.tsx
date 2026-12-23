@@ -1,5 +1,5 @@
 /** Кабинет администратора: компетенции, закрепление экспертов, записанные студенты. */
-import { ArrowLeft, Eye, Plus, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, Eye, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -73,7 +73,12 @@ export default function AdminCompetencies() {
                       {c.experts.length ? c.experts.map((e) => e.fullName).join(', ') : t('competencies.noExperts')}
                     </p>
                   </div>
-                  <p className="whitespace-nowrap text-sm text-muted">{t('competencies.admin.students')}: <b className="text-ink">{c.students}</b></p>
+                  {/* итоги записанных: сколько прошли обучение, сдали экзамен, получили сертификат */}
+                  <dl data-progress className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
+                    {([['students', c.students], ['learned', c.progress.learned], ['passed', c.progress.passed], ['certified', c.progress.certified]] as const).map(([k, n]) => (
+                      <div key={k} className="flex gap-1 whitespace-nowrap"><dt>{t(`competencies.admin.stat.${k}`)}:</dt><dd className="font-bold text-ink">{n}</dd></div>
+                    ))}
+                  </dl>
                   <button type="button" role="switch" aria-checked={c.enrollmentOpen} onClick={() => void toggle(c)} className={`min-h-10 rounded-full px-4 text-sm font-bold ${c.enrollmentOpen ? 'bg-[#d3f3f0] text-teal-ink' : 'bg-[#eef1f8] text-muted'}`}>
                     {t(c.enrollmentOpen ? 'competencies.admin.enrollmentOpen' : 'competencies.admin.enrollmentClosed')}
                   </button>
@@ -104,8 +109,9 @@ function NewCompetency() {
     const empty = { ru: '', kk: '' };
     return {
       competency: { id: '', sector: SECTORS[0].id, name: empty, short: empty, intro: empty, enrollmentOpen: true, archived: false, mine: false, coverId: null, experts: [] },
-      myContact: '',
       files: [],
+      links: [],
+      events: [],
       students: [],
     };
   });
@@ -122,7 +128,6 @@ function NewCompetency() {
       <PageEditor
         panel={{ ...panel, competency: { ...panel.competency, sector } }}
         onChange={() => undefined}
-        withContact={false}
         nameEditable
         onCreate={create}
         controls={(
@@ -194,7 +199,6 @@ function CompetencyAdmin({ id }: { id: string }) {
         <PageEditor
           panel={panel}
           onChange={setPanel}
-          withContact={false}
           nameEditable
           controls={<BannerControls item={item} onChange={sync} />}
           expertsAction={(
@@ -205,6 +209,7 @@ function CompetencyAdmin({ id }: { id: string }) {
         />
       </div>
       <div hidden={tab !== 'students'}><StudentsTable panel={panel} /></div>
+      <DeleteZone item={item} />
       <Modal open={picking} onClose={() => setPicking(false)} label={t('competencies.admin.expertsTitle')}>
         {picking && (
           <div className="space-y-4 p-1">
@@ -308,6 +313,59 @@ function Experts({ item, onChange }: { item: AdminCompetency; onChange: (c: Admi
         </ul>
       ) : !item.experts.length && <p className="text-sm text-muted">{t('competencies.admin.noCandidates')}</p>)}
       {error && <p role="alert" className="font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
+    </section>
+  );
+}
+
+/** Удаление навсегда. Студентов сначала переводят в другую компетенцию; название вводится вручную. */
+function DeleteZone({ item }: { item: AdminCompetency }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<ApiErrorCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const blocked = item.students > 0;
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.adminDeleteCompetency(item.id, typed);
+      navigate('/admin/competencies', { replace: true });
+    } catch (e) {
+      setError(errorCode(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-3xl border-[1.5px] border-[#f3c4bd] bg-[#fff8f6] p-6" aria-labelledby="delete-title">
+      <h2 id="delete-title" className="text-lg font-extrabold text-[#a3261b]">{t('competencies.admin.delete.title')}</h2>
+      <p className="mt-1 max-w-3xl text-sm text-ink/80">{t('competencies.admin.delete.lead')}</p>
+      {blocked && <p className="mt-2 text-sm font-semibold text-[#a3261b]">{t('competencies.admin.delete.blocked', { n: item.students })}</p>}
+      <button type="button" className="btn mt-3 !bg-[#a3261b] text-white" disabled={blocked} onClick={() => { setOpen(true); setTyped(''); setError(null); }}>
+        <Trash2 size={18} aria-hidden />{t('competencies.admin.delete.button')}
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} label={t('competencies.admin.delete.title')}>
+        {open && (
+          <div className="space-y-4 p-1">
+            <h2 className="text-2xl font-extrabold">{t('competencies.admin.delete.ask')}</h2>
+            <p>{t('competencies.admin.delete.what')}</p>
+            <label className="block">
+              <span className="mb-1 block font-semibold">{t('competencies.admin.delete.type', { name: item.name.ru })}</span>
+              <input className="field" name="confirm" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </label>
+            {error && <p role="alert" className="rounded-xl bg-[#ffe9e6] p-3 font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>{t('common.cancel')}</button>
+              <button type="button" className="btn !bg-[#a3261b] text-white" disabled={busy || typed.trim() !== item.name.ru} onClick={() => void remove()}>
+                {t('competencies.admin.delete.confirm')}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }

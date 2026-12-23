@@ -3,14 +3,16 @@
  * Таблицы доступны только владельцу базы, поэтому каждая функция сама проверяет, кто что может видеть.
  * Телефон студента получают только закреплённые эксперты этой компетенции и администратор.
  */
-import { FILE_LIMITS, FILE_TYPES, PHOTO_EXTENSIONS, TEXT_LIMITS, isFileKind, isSector } from '../shared/content/competencies';
+import { FILE_LIMITS, FILE_TYPES, LIST_LIMITS, PHOTO_EXTENSIONS, TEXT_LIMITS, isFileKind, isSector } from '../shared/content/competencies';
 import { lessonIdsOf } from '../shared/content/courses';
 import type {
   AdminCompetency,
   AdminCompetencyStudent,
   Competency,
   CompetencyDetail,
+  CompetencyEvent,
   CompetencyFile,
+  CompetencyLink,
   ExpertCandidate,
   ExpertPanel,
   ExpertStudent,
@@ -121,6 +123,29 @@ async function filesOf(db: Db, competencyId: string): Promise<CompetencyFile[]> 
   return rows.map(toFile);
 }
 
+async function eventsOf(db: Db, competencyId: string): Promise<CompetencyEvent[]> {
+  const { rows } = await db.pool.query<{ id: string; day: string | null; weekdays: number[] | null; time_from: string | null; time_to: string | null; title_ru: string; title_kk: string }>(
+    `select id, to_char(day, 'YYYY-MM-DD') as day, weekdays, time_from, time_to, title_ru, title_kk from competency_events
+      where competency_id = $1 order by day nulls first, weekdays[1], time_from nulls first, created_at`,
+    [competencyId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    day: r.day,
+    weekdays: r.weekdays,
+    time: r.time_from ? { from: r.time_from, to: r.time_to } : null,
+    title: { ru: r.title_ru, kk: r.title_kk },
+  }));
+}
+
+async function linksOf(db: Db, competencyId: string): Promise<CompetencyLink[]> {
+  const { rows } = await db.pool.query<CompetencyLink>(
+    'select id, title, url, description from competency_links where competency_id = $1 order by created_at, id',
+    [competencyId],
+  );
+  return rows.map((r) => ({ id: r.id, title: r.title, url: r.url, description: r.description }));
+}
+
 type Access = 'admin' | 'expert' | 'member' | null;
 
 /** Материалы видят администратор, закреплённые эксперты и записанные в эту компетенцию студенты. */
@@ -144,11 +169,6 @@ async function accessTo(db: Db, userId: string, competencyId: string): Promise<A
 async function assertCanEdit(db: Db, userId: string, competencyId: string): Promise<void> {
   const access = await accessTo(db, userId, uuid(competencyId));
   if (access !== 'expert' && access !== 'admin') throw new ApiError('forbidden');
-}
-
-async function assertExpertOf(db: Db, userId: string, competencyId: string): Promise<void> {
-  const access = await accessTo(db, userId, uuid(competencyId));
-  if (access !== 'expert') throw new ApiError('forbidden');
 }
 
 export async function listCompetencies(db: Db, userId: string): Promise<Competency[]> {
@@ -179,7 +199,7 @@ export async function getPublic(db: Db, id: string): Promise<PublicCompetencyDet
   const row = await loadOne(db, id, null);
   if (row.archived) throw new ApiError('not_found');
   const photos = (await filesOf(db, row.id)).filter((f) => f.kind === 'photo');
-  return { ...toPublic(row), intro: { ru: row.intro_ru, kk: row.intro_kk }, photos };
+  return { ...toPublic(row), intro: { ru: row.intro_ru, kk: row.intro_kk }, photos, events: await eventsOf(db, row.id) };
 }
 
 export async function getCompetency(db: Db, userId: string, id: string): Promise<CompetencyDetail> {
@@ -189,10 +209,13 @@ export async function getCompetency(db: Db, userId: string, id: string): Promise
   const base = toCompetency(row);
   const all = await filesOf(db, row.id);
   const photos = all.filter((f) => f.kind === 'photo');
-  if (!access) return { ...base, photos, files: null };
+  const events = await eventsOf(db, row.id);
+  if (!access) return { ...base, photos, files: null, links: null, events };
   // контакты экспертов видят только записанные студенты, сами эксперты и администратор
+  // контакт эксперта — его телефон из профиля; у прежних аккаунтов без телефона — контакт, который он указывал сам
   const { rows: contacts } = await db.pool.query<{ user_id: string; contact: string }>(
-    'select user_id, contact from competency_experts where competency_id = $1',
+    `select e.user_id, coalesce(u.phone, nullif(e.contact, ''), '') as contact
+       from competency_experts e join users u on u.id = e.user_id where e.competency_id = $1`,
     [row.id],
   );
   const byUser = new Map(contacts.map((r) => [r.user_id, r.contact]));
@@ -201,11 +224,14 @@ export async function getCompetency(db: Db, userId: string, id: string): Promise
     experts: base.experts.map((e) => ({ ...e, contact: byUser.get(e.id) ?? '' })),
     photos,
     files: all.filter((f) => f.kind !== 'photo'),
+    links: await linksOf(db, row.id),
+    events,
   };
 }
 
 /** Выбор компетенции и эксперт-панели для состояния пользователя (`/api/me`). */
-export async function stateExtras(db: Db, userId: string): Promise<Pick<UserState, 'competency' | 'expertOf'>> {
+export async function stateExtras(db: Db, userId: string): Promise<Pick<UserState, 'competency' | 'expertOf' | 'phone'>> {
+  const own = await db.pool.query<{ phone: string | null }>('select phone from users where id = $1', [userId]);
   const member = await db.pool.query<{ competency_id: string; name_ru: string; name_kk: string; phone: string; joined_at: Date }>(
     `select m.competency_id, c.name_ru, c.name_kk, m.phone, m.joined_at from competency_members m
        join users u on u.id = m.user_id join competencies c on c.id = m.competency_id
@@ -222,7 +248,7 @@ export async function stateExtras(db: Db, userId: string): Promise<Pick<UserStat
   const competency: MyCompetency | null = m
     ? { id: m.competency_id, name: { ru: m.name_ru, kk: m.name_kk }, phone: m.phone, joinedAt: m.joined_at.toISOString() }
     : null;
-  return { competency, expertOf: experts.rows.map((r) => ({ id: r.id, name: { ru: r.name_ru, kk: r.name_kk } })) };
+  return { competency, expertOf: experts.rows.map((r) => ({ id: r.id, name: { ru: r.name_ru, kk: r.name_kk } })), phone: own.rows[0]?.phone ?? null };
 }
 
 // ───────────── запись студента ─────────────
@@ -230,10 +256,13 @@ export async function stateExtras(db: Db, userId: string): Promise<Pick<UserStat
 /** Запись, смена компетенции или смена телефона. Студент состоит только в одной компетенции. */
 export async function joinCompetency(db: Db, userId: string, competencyId: string, phoneValue: unknown): Promise<void> {
   const id = uuid(competencyId);
-  const phone = normalizePhone(phoneValue);
   await db.tx(async (c) => {
-    const user = await c.query<{ role: string | null; is_admin: boolean }>('select role, is_admin from users where id = $1 for update', [userId]);
+    const user = await c.query<{ role: string | null; is_admin: boolean; phone: string | null }>('select role, is_admin, phone from users where id = $1 for update', [userId]);
     if (user.rows[0]?.role !== 'competitor' || user.rows[0].is_admin) throw new ApiError('forbidden');
+    // телефон указан при регистрации; новый номер (если передан) заменяет его и в профиле
+    const given = typeof phoneValue === 'string' && phoneValue.trim() ? phoneValue : null;
+    const phone = normalizePhone(given ?? user.rows[0].phone);
+    if (phone !== user.rows[0].phone) await c.query('update users set phone = $2 where id = $1', [userId, phone]);
     const target = await c.query<{ enrollment_open: boolean; archived: boolean }>(
       'select enrollment_open, archived from competencies where id = $1',
       [id],
@@ -258,6 +287,52 @@ export async function joinCompetency(db: Db, userId: string, competencyId: strin
       'insert into competency_log (user_id, competency_id, from_id, action) values ($1, $2, $3, $4)',
       [userId, id, from, from === null ? 'join' : same ? 'phone' : 'change'],
     );
+  });
+}
+
+/**
+ * Администратор записывает конкурсанта в компетенцию или переводит в другую. Набор может быть закрыт:
+ * решение организатора важнее. Телефон берётся прежний, если новый не указан.
+ */
+export async function adminSetMember(db: Db, adminId: string, userId: string, data: Record<string, unknown>): Promise<void> {
+  const id = uuid(String(data.competencyId ?? ''));
+  await db.tx(async (c) => {
+    const user = await c.query<{ role: string | null; is_admin: boolean }>('select role, is_admin from users where id = $1 for update', [uuid(userId)]);
+    if (!user.rows[0]) throw new ApiError('not_found');
+    if (user.rows[0].role !== 'competitor' || user.rows[0].is_admin) throw new ApiError('bad_request');
+    const target = await c.query<{ archived: boolean }>('select archived from competencies where id = $1', [id]);
+    if (!target.rows[0] || target.rows[0].archived) throw new ApiError('not_found');
+    const current = await c.query<{ competency_id: string; phone: string }>('select competency_id, phone from competency_members where user_id = $1', [userId]);
+    const own = await c.query<{ phone: string | null }>('select phone from users where id = $1', [userId]);
+    const given = typeof data.phone === 'string' && data.phone.trim() ? data.phone : null;
+    const phone = normalizePhone(given ?? own.rows[0]?.phone ?? current.rows[0]?.phone);
+    await c.query('update users set phone = $2 where id = $1', [userId, phone]);
+    const from = current.rows[0]?.competency_id ?? null;
+    await c.query(
+      `insert into competency_members (user_id, competency_id, phone) values ($1, $2, $3)
+       on conflict (user_id) do update set
+         competency_id = excluded.competency_id,
+         phone = excluded.phone,
+         joined_at = case when competency_members.competency_id = excluded.competency_id then competency_members.joined_at else now() end`,
+      [userId, id, phone],
+    );
+    await c.query('insert into competency_log (user_id, competency_id, from_id, action) values ($1, $2, $3, $4)', [userId, id, from, 'admin']);
+    await c.query(`insert into admin_log (admin_id, user_id, action) values ($1, $2, 'set_competency')`, [adminId, userId]);
+  });
+}
+
+/** Смена своего телефона: меняется и в записи на компетенцию, чтобы эксперты видели новый номер. */
+export async function setPhone(db: Db, userId: string, value: unknown): Promise<void> {
+  const phone = normalizePhone(value);
+  await db.tx(async (c) => {
+    const user = await c.query<{ role: string | null; is_admin: boolean }>('select role, is_admin from users where id = $1 for update', [userId]);
+    if (!user.rows[0]?.role || user.rows[0].is_admin) throw new ApiError('forbidden');
+    await c.query('update users set phone = $2 where id = $1', [userId, phone]);
+    const { rowCount } = await c.query('update competency_members set phone = $2 where user_id = $1 and phone <> $2', [userId, phone]);
+    if (rowCount) {
+      const m = await c.query<{ competency_id: string }>('select competency_id from competency_members where user_id = $1', [userId]);
+      await c.query('insert into competency_log (user_id, competency_id, from_id, action) values ($1, $2, $2, $3)', [userId, m.rows[0]!.competency_id, 'phone']);
+    }
   });
 }
 
@@ -383,8 +458,13 @@ export async function expertPanel(db: Db, userId: string, competencyId: string):
     passed: r.passed,
     certified: r.certified,
   }));
-  const own = await db.pool.query<{ contact: string }>('select contact from competency_experts where competency_id = $1 and user_id = $2', [row.id, userId]);
-  return { competency: toCompetency(row), myContact: own.rows[0]?.contact ?? '', files: await filesOf(db, row.id), students };
+  return {
+    competency: toCompetency(row),
+    files: await filesOf(db, row.id),
+    links: await linksOf(db, row.id),
+    events: await eventsOf(db, row.id),
+    students,
+  };
 }
 
 export async function updateText(db: Db, userId: string, competencyId: string, data: Record<string, unknown>): Promise<Competency> {
@@ -398,21 +478,126 @@ export async function updateText(db: Db, userId: string, competencyId: string, d
   return toCompetency(await loadOne(db, competencyId, userId));
 }
 
-/** Эксперт сам решает, какой контакт показать своим студентам (телефон, Telegram, почта) и показывать ли вообще. */
-export async function updateContact(db: Db, userId: string, competencyId: string, data: Record<string, unknown>): Promise<{ contact: string }> {
-  await assertExpertOf(db, userId, competencyId);
-  const contact = text(data.contact, TEXT_LIMITS.contact);
-  await db.pool.query('update competency_experts set contact = $3 where competency_id = $1 and user_id = $2', [uuid(competencyId), userId, contact]);
-  return { contact };
+// ───────────── календарь и ссылки ─────────────
+
+/** Количество строк компетенции под блокировкой: два одновременных добавления не превысят лимит. */
+async function underLimit(c: { query: Db['pool']['query'] }, table: 'competency_events' | 'competency_links', competencyId: string, max: number) {
+  await c.query('select pg_advisory_xact_lock(hashtext($1))', [`${table}:${competencyId}`]);
+  const { rows } = await c.query<{ n: number }>(`select count(*)::int as n from ${table} where competency_id = $1`, [competencyId]);
+  if (rows[0]!.n >= max) throw new ApiError('too_many_items');
+}
+
+function checkDay(value: unknown): string {
+  const day = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+  const parsed = new Date(`${day}T00:00:00Z`);
+  if (!day || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) throw new ApiError('bad_request');
+  const year = parsed.getUTCFullYear();
+  if (year < 2000 || year > 2100) throw new ApiError('bad_request');
+  return day;
+}
+
+/** Дни недели 1–7 без повторов, по порядку. */
+function checkWeekdays(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || value.length > 7) throw new ApiError('bad_request');
+  if (!value.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) throw new ApiError('bad_request');
+  return [...new Set(value as number[])].sort((a, b) => a - b);
+}
+
+/** Время ЧЧ:ММ; «до» необязательно, но не раньше «с». */
+function checkTime(value: unknown): { from: string; to: string | null } | null {
+  if (value === undefined || value === null) return null;
+  const v = value as { from?: unknown; to?: unknown };
+  const hhmm = (x: unknown) => (typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x) ? x : null);
+  const from = hhmm(v.from);
+  const to = v.to === undefined || v.to === null || v.to === '' ? null : hhmm(v.to);
+  if (!from || (v.to && !to) || (to && to <= from)) throw new ApiError('bad_request');
+  return { from, to };
+}
+
+export async function addEvent(db: Db, userId: string, competencyId: string, data: Record<string, unknown>): Promise<CompetencyEvent> {
+  await assertCanEdit(db, userId, competencyId);
+  // либо разовая дата, либо дни недели — не оба сразу
+  const weekly = data.weekdays !== undefined && data.weekdays !== null;
+  if (weekly === (data.day !== undefined && data.day !== null)) throw new ApiError('bad_request');
+  const day = weekly ? null : checkDay(data.day);
+  const weekdays = weekly ? checkWeekdays(data.weekdays) : null;
+  const time = checkTime(data.time);
+  const title = pair(data.title, TEXT_LIMITS.event, true);
+  return db.tx(async (c) => {
+    await underLimit(c, 'competency_events', competencyId, LIST_LIMITS.events);
+    const { rows } = await c.query<{ id: string }>(
+      `insert into competency_events (competency_id, day, weekdays, time_from, time_to, title_ru, title_kk, created_by)
+       values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+      [competencyId, day, weekdays, time?.from ?? null, time?.to ?? null, title.ru, title.kk, userId],
+    );
+    return { id: rows[0]!.id, day, weekdays, time, title };
+  });
+}
+
+export async function deleteEvent(db: Db, userId: string, competencyId: string, eventId: string): Promise<void> {
+  await assertCanEdit(db, userId, competencyId);
+  const { rowCount } = await db.pool.query('delete from competency_events where id = $1 and competency_id = $2', [uuid(eventId), competencyId]);
+  if (!rowCount) throw new ApiError('not_found');
+}
+
+/** Ссылка только на веб-страницу: без javascript:, data: и логина с паролем в адресе. */
+export function checkUrl(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ApiError('bad_url');
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || raw.length > TEXT_LIMITS.url || CONTROL.test(raw)) throw new ApiError('bad_url');
+  return url.toString();
+}
+
+export async function addLink(db: Db, userId: string, competencyId: string, data: Record<string, unknown>): Promise<CompetencyLink> {
+  await assertCanEdit(db, userId, competencyId);
+  const url = checkUrl(data.url);
+  const title = text(data.title, TEXT_LIMITS.link, true);
+  const description = text(data.description ?? '', TEXT_LIMITS.description);
+  return db.tx(async (c) => {
+    await underLimit(c, 'competency_links', competencyId, LIST_LIMITS.links);
+    const { rows } = await c.query<{ id: string }>(
+      'insert into competency_links (competency_id, title, url, description, created_by) values ($1, $2, $3, $4, $5) returning id',
+      [competencyId, title, url, description, userId],
+    );
+    return { id: rows[0]!.id, title, url, description };
+  });
+}
+
+export async function deleteLink(db: Db, userId: string, competencyId: string, linkId: string): Promise<void> {
+  await assertCanEdit(db, userId, competencyId);
+  const { rowCount } = await db.pool.query('delete from competency_links where id = $1 and competency_id = $2', [uuid(linkId), competencyId]);
+  if (!rowCount) throw new ApiError('not_found');
 }
 
 // ───────────── администратор ─────────────
 
-const toAdmin = (r: Row): AdminCompetency => ({ ...toCompetency(r), students: r.students ?? 0 });
+const toAdmin = (r: Row & { learned?: number; passed?: number; certified?: number }): AdminCompetency => ({
+  ...toCompetency(r),
+  students: r.students ?? 0,
+  progress: { learned: r.learned ?? 0, passed: r.passed ?? 0, certified: r.certified ?? 0 },
+});
+
+/** Итоги записанных студентов по каждой компетенции: только программа конкурсанта. */
+const PROGRESS = `
+  select m.competency_id,
+         count(*) filter (where (select count(*) from lesson_progress p
+                                  where p.user_id = u.id and p.role = 'competitor' and p.completed_at is not null) >= $1)::int as learned,
+         count(*) filter (where exists(select 1 from exam_attempts a where a.user_id = u.id and a.role = 'competitor' and a.passed))::int as passed,
+         count(*) filter (where exists(select 1 from certificates k where k.user_id = u.id and k.role = 'competitor'))::int as certified
+    from competency_members m join users u on u.id = m.user_id
+   where u.role = 'competitor' and not u.is_admin
+   group by m.competency_id`;
 
 export async function adminList(db: Db): Promise<AdminCompetency[]> {
   const { rows } = await db.pool.query<Row>(`select * from (${SELECT}) t order by t.archived, t.sort, t.name_ru`, [null]);
-  return rows.map(toAdmin);
+  const progress = await db.pool.query<{ competency_id: string; learned: number; passed: number; certified: number }>(PROGRESS, [lessonIdsOf('competitor').length]);
+  const byId = new Map(progress.rows.map((p) => [p.competency_id, p]));
+  return rows.map((r) => toAdmin({ ...r, ...byId.get(r.id) }));
 }
 
 export async function adminCreate(db: Db, data: Record<string, unknown>): Promise<AdminCompetency> {
@@ -444,6 +629,26 @@ export async function adminUpdate(db: Db, id: string, data: Record<string, unkno
     [row.id, sector, name.ru, name.kk, short.ru, short.kk, flag(data.enrollmentOpen, row.enrollment_open), flag(data.archived, row.archived)],
   );
   return toAdmin(await loadOne(db, row.id, null));
+}
+
+/**
+ * Удаление навсегда: страница, материалы, ссылки, календарь и закрепления экспертов.
+ * Пока в компетенции есть студенты, удалить нельзя: их сначала переводят в другую (или компетенцию убирают в архив).
+ * Чтобы не удалить случайно, администратор вводит точное название.
+ */
+export async function adminDelete(db: Db, adminId: string, id: string, data: Record<string, unknown>): Promise<void> {
+  const row = await loadOne(db, id, null);
+  if (typeof data.confirm !== 'string' || data.confirm.trim() !== row.name_ru) throw new ApiError('confirm_mismatch');
+  await db.tx(async (c) => {
+    await c.query('select id from competencies where id = $1 for update', [row.id]);
+    const members = await c.query('select 1 from competency_members where competency_id = $1 limit 1', [row.id]);
+    if (members.rowCount) throw new ApiError('has_students');
+    // журнал выбора ссылается на компетенцию: записи о ней уходят вместе с ней
+    await c.query('update competency_log set from_id = null where from_id = $1', [row.id]);
+    await c.query('delete from competency_log where competency_id = $1', [row.id]);
+    await c.query('delete from competencies where id = $1', [row.id]);
+    await c.query(`insert into admin_log (admin_id, user_id, action) values ($1, $1, $2)`, [adminId, `delete_competency:${row.name_ru}`]);
+  });
 }
 
 export async function adminAssign(db: Db, adminId: string, id: string, userId: string): Promise<AdminCompetency> {

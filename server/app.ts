@@ -99,11 +99,14 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     const login = normalizeLogin(data.login);
     const password = checkPassword(data.password);
     const fullName = normalizeName(data.fullName);
+    const role = isRole(data.role) ? data.role : null;
+    // телефон нужен для связи: конкурсанта — с экспертами его компетенции, эксперта — со студентами
+    const phone = role ? competencies.normalizePhone(data.phone) : null;
     limitRegister(c.req.header('x-forwarded-for') ?? 'local');
     const { rows } = await db.pool.query<{ id: string }>(
-      `insert into users (login, full_name, password_hash, role) values ($1,$2,$3,$4)
+      `insert into users (login, full_name, password_hash, role, phone) values ($1,$2,$3,$4,$5)
        on conflict (login) do nothing returning id`,
-      [login, fullName, await hashPassword(password), isRole(data.role) ? data.role : null],
+      [login, fullName, await hashPassword(password), role, phone],
     );
     if (!rows[0]) throw new ApiError('login_taken');
     return signIn(c, rows[0].id);
@@ -130,6 +133,26 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
   });
 
   app.get('/api/me', async (c) => c.json(await state(await user(c))));
+
+  // Удаление своего аккаунта навсегда: подтверждается паролем. Администратор так удалиться не может,
+  // иначе кабинет может остаться без хозяина.
+  app.delete('/api/me', async (c) => {
+    const userId = await user(c);
+    const data = await body(c);
+    const { rows } = await db.pool.query<{ login: string; password_hash: string; is_admin: boolean }>(
+      'select login, password_hash, is_admin from users where id = $1',
+      [userId],
+    );
+    const me = rows[0];
+    if (!me) throw new ApiError('unauthorized');
+    if (me.is_admin) throw new ApiError('forbidden');
+    limitLogin(me.login);
+    const password = typeof data.password === 'string' ? data.password.slice(0, 128) : '';
+    if (!(await verifyPassword(password, me.password_hash))) throw new ApiError('bad_credentials');
+    await db.pool.query('delete from users where id = $1', [userId]);
+    deleteCookie(c, COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
 
   app.patch('/api/me', async (c) => {
     const userId = await user(c);
@@ -181,6 +204,24 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     return c.json(await admin.getUser(db, c.req.param('id')));
   });
 
+  app.delete('/api/admin/users/:id', async (c) => {
+    const adminId = await adminUser(c);
+    await admin.deleteUser(db, adminId, c.req.param('id'), await body(c));
+    return c.json({ ok: true });
+  });
+
+  app.patch('/api/admin/users/:id/role', async (c) => {
+    const adminId = await adminUser(c);
+    await admin.changeRole(db, adminId, c.req.param('id'), await body(c));
+    return c.json(await admin.getUser(db, c.req.param('id')));
+  });
+
+  app.put('/api/admin/users/:id/competency', async (c) => {
+    const adminId = await adminUser(c);
+    await competencies.adminSetMember(db, adminId, c.req.param('id'), await body(c));
+    return c.json(await admin.getUser(db, c.req.param('id')));
+  });
+
   app.post('/api/admin/users/:id/password', async (c) => {
     const adminId = await adminUser(c);
     return c.json(await admin.resetPassword(db, adminId, c.req.param('id')));
@@ -210,6 +251,12 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     });
   });
 
+  app.put('/api/me/phone', async (c) => {
+    const userId = await user(c);
+    await competencies.setPhone(db, userId, (await body(c)).phone);
+    return c.json(await state(userId));
+  });
+
   app.put('/api/me/competency', async (c) => {
     const userId = await user(c);
     const data = await body(c);
@@ -224,11 +271,6 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
   app.put('/api/expert/competencies/:id', async (c) => {
     const userId = await user(c);
     return c.json(await competencies.updateText(db, userId, c.req.param('id'), await body(c)));
-  });
-
-  app.put('/api/expert/competencies/:id/contact', async (c) => {
-    const userId = await user(c);
-    return c.json(await competencies.updateContact(db, userId, c.req.param('id'), await body(c)));
   });
 
   app.post('/api/expert/competencies/:id/files', async (c) => {
@@ -255,6 +297,24 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
     return c.json({ ok: true });
   });
 
+  app.post('/api/expert/competencies/:id/events', async (c) =>
+    c.json(await competencies.addEvent(db, await user(c), c.req.param('id'), await body(c))),
+  );
+
+  app.delete('/api/expert/competencies/:id/events/:eventId', async (c) => {
+    await competencies.deleteEvent(db, await user(c), c.req.param('id'), c.req.param('eventId'));
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/expert/competencies/:id/links', async (c) =>
+    c.json(await competencies.addLink(db, await user(c), c.req.param('id'), await body(c))),
+  );
+
+  app.delete('/api/expert/competencies/:id/links/:linkId', async (c) => {
+    await competencies.deleteLink(db, await user(c), c.req.param('id'), c.req.param('linkId'));
+    return c.json({ ok: true });
+  });
+
   app.get('/api/admin/competencies', async (c) => {
     await adminUser(c);
     return c.json(await competencies.adminList(db));
@@ -273,6 +333,12 @@ export function createApp(db: Db, options: { publicUrl?: string } = {}) {
   app.patch('/api/admin/competencies/:id', async (c) => {
     await adminUser(c);
     return c.json(await competencies.adminUpdate(db, c.req.param('id'), await body(c)));
+  });
+
+  app.delete('/api/admin/competencies/:id', async (c) => {
+    const adminId = await adminUser(c);
+    await competencies.adminDelete(db, adminId, c.req.param('id'), await body(c));
+    return c.json({ ok: true });
   });
 
   app.get('/api/admin/competencies/:id/students', async (c) => {

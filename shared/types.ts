@@ -108,6 +108,11 @@ export interface AdminUser extends User {
 }
 
 export interface AdminUserDetail extends AdminUser {
+  /** Компетенция конкурсанта с телефоном (видит только администратор). */
+  competency: MyCompetency | null;
+  /** Компетенции, за которыми закреплён эксперт. */
+  expertOf: { id: string; name: L }[];
+  phone: string | null;
   progress: { role: Role; lessonId: string; completed: boolean; bestCorrect: number; total: number; tries: number }[];
   attempts: { id: string; role: Role; startedAt: string; percent: number | null; passed: boolean | null }[];
   certificates: Certificate[];
@@ -127,6 +132,8 @@ export interface UserState {
   competency: MyCompetency | null;
   /** Компетенции, за которыми администратор закрепил этого эксперта. */
   expertOf: { id: string; name: L }[];
+  /** Телефон конкурсанта для связи с экспертами (вводится при регистрации). */
+  phone: string | null;
   progress: Record<Role, Record<string, LessonProgress>>;
   attempts: AttemptSummary[];
   certificates: Certificate[];
@@ -147,6 +154,27 @@ export interface PublicCompetency {
 export interface PublicCompetencyDetail extends PublicCompetency {
   intro: L;
   photos: CompetencyFile[];
+  events: CompetencyEvent[];
+}
+
+/**
+ * Запись календаря подготовки: разовая дата (`day`, ГГГГ-ММ-ДД) или регулярные занятия
+ * по дням недели (`weekdays`, 1 — понедельник … 7 — воскресенье). Время по желанию, ЧЧ:ММ.
+ */
+export interface CompetencyEvent {
+  id: string;
+  day: string | null;
+  weekdays: number[] | null;
+  time: { from: string; to: string | null } | null;
+  title: L;
+}
+
+/** Полезная ссылка в материалах: видео, курс, документация. */
+export interface CompetencyLink {
+  id: string;
+  title: string;
+  url: string;
+  description: string;
 }
 
 export interface CompetencyExpert {
@@ -190,6 +218,10 @@ export interface CompetencyDetail extends Competency {
   photos: CompetencyFile[];
   /** Материалы (без фото) видны записанным студентам и закреплённым экспертам; остальным — null. */
   files: CompetencyFile[] | null;
+  /** Ссылки видны тем же, кому и материалы. */
+  links: CompetencyLink[] | null;
+  /** Календарь подготовки видят все. */
+  events: CompetencyEvent[];
 }
 
 export interface ExpertStudent {
@@ -208,14 +240,16 @@ export interface ExpertStudent {
 
 export interface ExpertPanel {
   competency: Competency;
-  /** Мой контакт, который увидят записанные студенты. */
-  myContact: string;
   files: CompetencyFile[];
+  links: CompetencyLink[];
+  events: CompetencyEvent[];
   students: ExpertStudent[];
 }
 
 export interface AdminCompetency extends Competency {
   students: number;
+  /** Сколько записанных студентов: прошли все уроки, сдали экзамен, получили сертификат. */
+  progress: { learned: number; passed: number; certified: number };
 }
 
 export interface AdminCompetencyStudent {
@@ -252,6 +286,10 @@ export type ApiErrorCode =
   | 'file_too_large'
   | 'file_type'
   | 'too_many_files'
+  | 'too_many_items'
+  | 'has_students'
+  | 'confirm_mismatch'
+  | 'bad_url'
   | 'not_found'
   | 'server_error'
   | 'network';

@@ -33,7 +33,7 @@ export default function Auth() {
       apply(
         isLogin
           ? await api.login({ login, password })
-          : await api.register({ login, password, role, fullName: String(form.get('fullName') ?? '') }),
+          : await api.register({ login, password, role, fullName: String(form.get('fullName') ?? ''), phone: String(form.get('phone') ?? '') }),
       );
       navigate(target, { replace: true });
     } catch (e) {
@@ -81,6 +81,14 @@ export default function Auth() {
                   </div>
                 </fieldset>
               </>
+            )}
+            {!isLogin && (
+              // телефон нужен для связи: конкурсанта — с экспертами, эксперта — со студентами его компетенции
+              <label className="block">
+                <span className="mb-1 block font-semibold">{t('auth.phone')}</span>
+                <input className="field" name="phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={24} defaultValue="+7 " />
+                <span className="mt-1 block text-sm text-muted">{t(role === 'expert' ? 'auth.phoneHintExpert' : 'auth.phoneHint')}</span>
+              </label>
             )}
             <label className="block">
               <span className="mb-1 block font-semibold">{t('auth.login')}</span>

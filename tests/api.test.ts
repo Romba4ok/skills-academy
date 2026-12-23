@@ -67,6 +67,8 @@ async function register(login: string, role: Role = 'competitor') {
     password: 'correct-horse-1',
     fullName: 'Асанов Нұрсұлтан Ерланұлы',
     role,
+    // телефон указывается при регистрации
+    phone: '+7 701 000 00 01',
   });
   expect(res.status).toBe(200);
   return { call, state: res.data };

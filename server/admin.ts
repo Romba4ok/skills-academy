@@ -4,7 +4,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { percentOf } from '../shared/config';
-import type { AdminUser, AdminUserDetail } from '../shared/types';
+import { isRole, type AdminUser, type AdminUserDetail } from '../shared/types';
+import { stateExtras } from './competencies';
 import { hashPassword } from './auth';
 import type { Client, Db } from './db';
 import { ApiError } from './errors';
@@ -74,8 +75,11 @@ export async function getUser(db: Db, id: string): Promise<AdminUserDetail> {
       'select number, role, full_name, correct, total, issued_at from certificates where user_id = $1 order by issued_at desc',
       [id],
     );
+    // компетенция и закрепления — как их видит сам пользователь
+    const extras = await stateExtras(db, id);
     return {
       ...user,
+      ...extras,
       progress: progress.rows.map((r) => ({
         role: r.role,
         lessonId: r.lesson_id,
@@ -112,6 +116,38 @@ export async function issueTemporaryPassword(c: Client, userId: string): Promise
   ]);
   await c.query('delete from sessions where user_id = $1', [userId]);
   return password;
+}
+
+/**
+ * Смена программы участника. Сам он её поменять не может: роль выбирается один раз при регистрации.
+ * Прогресс по каждой программе хранится отдельно и не теряется; компетенция и закрепления
+ * действуют только при подходящей роли, поэтому при возврате роли они снова появятся.
+ */
+export async function changeRole(db: Db, adminId: string, userId: string, data: Record<string, unknown>): Promise<void> {
+  if (!isRole(data.role)) throw new ApiError('bad_request');
+  const role = data.role;
+  await db.tx(async (c) => {
+    const user = await findUser(c, userId);
+    if (user.isAdmin) throw new ApiError('forbidden');
+    if (user.role === role) return;
+    await c.query('update users set role = $2 where id = $1', [userId, role]);
+    await c.query(`insert into admin_log (admin_id, user_id, action) values ($1, $2, $3)`, [adminId, userId, `change_role:${role}`]);
+  });
+}
+
+/**
+ * Удаление аккаунта навсегда: прогресс, попытки, сертификаты (их проверка по QR перестанет работать),
+ * запись на компетенцию и закрепления эксперта. Администратора так не удалить. Логин вводится для подтверждения.
+ */
+export async function deleteUser(db: Db, adminId: string, userId: string, data: Record<string, unknown>): Promise<void> {
+  await db.tx(async (c) => {
+    const user = await findUser(c, userId);
+    if (user.isAdmin || user.id === adminId) throw new ApiError('forbidden');
+    if (typeof data.confirm !== 'string' || data.confirm.trim().toLowerCase() !== user.login) throw new ApiError('confirm_mismatch');
+    // запись о действии остаётся: она привязана к администратору, а не к удалённому
+    await c.query(`insert into admin_log (admin_id, user_id, action) values ($1, $1, $2)`, [adminId, `delete_user:${user.login}`]);
+    await c.query('delete from users where id = $1', [userId]);
+  });
 }
 
 export async function resetPassword(db: Db, adminId: string, userId: string): Promise<{ password: string }> {

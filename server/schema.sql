@@ -198,8 +198,44 @@ create table if not exists competency_log (
   created_at    timestamptz not null default now()
 );
 
+-- Телефон конкурсанта для связи с экспертами: вводится при регистрации. Роли skills_app недоступен.
+alter table users add column if not exists phone text;
+-- у прежних аккаунтов телефон был только в записи на компетенцию
+update users u set phone = m.phone from competency_members m where m.user_id = u.id and u.phone is null;
+
+-- Календарь подготовки: даты отбора, сборов, чемпионата. Видят все, правят эксперты и администратор.
+create table if not exists competency_events (
+  id            uuid primary key default gen_random_uuid(),
+  competency_id uuid not null references competencies on delete cascade,
+  day           date not null,
+  title_ru      text not null,
+  title_kk      text not null default '',
+  created_by    uuid references users on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists competency_events_by_competency on competency_events (competency_id, day);
+-- регулярные занятия: вместо даты дни недели (1 — понедельник … 7 — воскресенье); время по желанию
+alter table competency_events alter column day drop not null;
+alter table competency_events add column if not exists weekdays smallint[];
+alter table competency_events add column if not exists time_from text;
+alter table competency_events add column if not exists time_to text;
+
+-- Полезные ссылки в материалах: видео, курсы, документация.
+create table if not exists competency_links (
+  id            uuid primary key default gen_random_uuid(),
+  competency_id uuid not null references competencies on delete cascade,
+  title         text not null,
+  url           text not null,
+  description   text not null default '',
+  created_by    uuid references users on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists competency_links_by_competency on competency_links (competency_id);
+
 alter table competencies enable row level security;
 alter table competency_experts enable row level security;
 alter table competency_members enable row level security;
 alter table competency_files enable row level security;
 alter table competency_log enable row level security;
+alter table competency_events enable row level security;
+alter table competency_links enable row level security;

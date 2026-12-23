@@ -2,12 +2,14 @@ import { Download, Eye, Pencil, Save, Upload } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FILE_ACCEPT, FILE_KINDS, FILE_LIMITS, TEXT_LIMITS, isFileKind } from '../../../shared/content/competencies';
-import type { ApiErrorCode, CompetencyDetail, ExpertPanel, ExpertStudent, L, Lang } from '../../../shared/types';
+import type { ApiErrorCode, CompetencyDetail, CompetencyEvent, ExpertPanel, ExpertStudent, L, Lang } from '../../../shared/types';
 import { formatDate, useLang } from '../../i18n';
 import { api, errorCode } from '../../lib/api';
 import { formatPhone } from '../../lib/competency';
 import { download, toCsv } from '../../lib/report';
+import { CalendarCard, type NewEvent } from './Calendar';
 import { CompetencyLayout } from './CompetencyLayout';
+import { LinkForm } from './LinkList';
 import { RichText } from './RichText';
 
 /** Поле без рамки, которое растёт вместе с текстом: печатаешь прямо на странице. */
@@ -32,7 +34,7 @@ function InlineText({ value, onChange, className = '', ...rest }: { value: strin
 }
 
 /** Редактор страницы: та же раскладка, что у студента, а правимые места заменены полями. */
-export function PageEditor({ panel, onChange, withContact = true, controls, expertsAction, nameEditable = false, onCreate }: { panel: ExpertPanel; onChange: (p: ExpertPanel) => void; /** Переключатели в баннере: набор, направление, архив (только у администратора). */ controls?: ReactNode; /** Кнопка «Выбрать эксперта» под списком экспертов (только у администратора). */ expertsAction?: ReactNode; /** Название правится в баннере (только администратором). */ nameEditable?: boolean; /** Новая компетенция: страница ещё не создана, «Создать» сохраняет её. */ onCreate?: (data: { name: L; short: L; intro: L }) => Promise<void>; /** У администратора своего контакта нет: поле только у закреплённых экспертов. */ withContact?: boolean }) {
+export function PageEditor({ panel, onChange, controls, expertsAction, nameEditable = false, onCreate }: { panel: ExpertPanel; onChange: (p: ExpertPanel) => void; /** Переключатели в баннере: набор, направление, архив (только у администратора). */ controls?: ReactNode; /** Кнопка «Выбрать эксперта» под списком экспертов (только у администратора). */ expertsAction?: ReactNode; /** Название правится в баннере (только администратором). */ nameEditable?: boolean; /** Новая компетенция: страница ещё не создана, «Создать» сохраняет её. */ onCreate?: (data: { name: L; short: L; intro: L }) => Promise<void>; /** У администратора своего контакта нет: поле только у закреплённых экспертов. */ withContact?: boolean }) {
   const { t } = useTranslation();
   const [editLang, setEditLang] = useState<Lang>('ru');
   const [preview, setPreview] = useState(false);
@@ -63,6 +65,50 @@ export function PageEditor({ panel, onChange, withContact = true, controls, expe
     setBusy(false);
   }
 
+  // календарь и ссылки сохраняются сразу, без кнопки «Сохранить»
+  async function addEvent(event: NewEvent): Promise<ApiErrorCode | null> {
+    if (onCreate) return null;
+    try {
+      const added = await api.expertAddEvent(id, event);
+      // регулярные занятия выше разовых дат, даты по порядку
+      const key = (e: CompetencyEvent) => (e.day ?? `0${e.weekdays?.[0] ?? 0}${e.time?.from ?? ''}`);
+      onChange({ ...panel, events: [...panel.events, added].sort((a, b) => key(a).localeCompare(key(b))) });
+      return null;
+    } catch (e) {
+      return errorCode(e);
+    }
+  }
+
+  async function removeEvent(eventId: string) {
+    setError(null);
+    try {
+      await api.expertDeleteEvent(id, eventId);
+      onChange({ ...panel, events: panel.events.filter((e) => e.id !== eventId) });
+    } catch (e) {
+      setError(errorCode(e));
+    }
+  }
+
+  async function addLink(link: { title: string; url: string; description: string }): Promise<ApiErrorCode | null> {
+    try {
+      const added = await api.expertAddLink(id, link);
+      onChange({ ...panel, links: [...panel.links, added] });
+      return null;
+    } catch (e) {
+      return errorCode(e);
+    }
+  }
+
+  async function removeLink(linkId: string) {
+    setError(null);
+    try {
+      await api.expertDeleteLink(id, linkId);
+      onChange({ ...panel, links: panel.links.filter((l) => l.id !== linkId) });
+    } catch (e) {
+      setError(errorCode(e));
+    }
+  }
+
   async function removeFile(fileId: string) {
     setError(null);
     try {
@@ -81,6 +127,8 @@ export function PageEditor({ panel, onChange, withContact = true, controls, expe
     intro,
     photos: panel.files.filter((f) => f.kind === 'photo'),
     files: panel.files.filter((f) => f.kind !== 'photo'),
+    links: panel.links,
+    events: panel.events,
   };
   const langs: [Lang, string][] = [['ru', 'langRu'], ['kk', 'langKk']];
 
@@ -164,42 +212,17 @@ export function PageEditor({ panel, onChange, withContact = true, controls, expe
             <p className="text-sm text-muted">{intro[editLang].length} / {TEXT_LIMITS.intro}. {t('competencies.expert.formatHint')}</p>
           </div>
         ),
-        contactField: withContact ? <ContactForm panel={panel} /> : undefined,
-        manage: { files: panel.files, onRemove: (fid) => void removeFile(fid), uploader: onCreate ? <p className="rounded-2xl bg-[#eef3ff] p-4 text-sm text-muted">{t('competencies.admin.afterCreate')}</p> : <UploadForm panel={panel} onChange={onChange} /> },
+        manage: {
+          files: panel.files,
+          onRemove: (fid) => void removeFile(fid),
+          uploader: onCreate ? <p className="rounded-2xl bg-[#eef3ff] p-4 text-sm text-muted">{t('competencies.admin.afterCreate')}</p> : <UploadForm panel={panel} onChange={onChange} />,
+          links: panel.links,
+          onRemoveLink: (lid) => void removeLink(lid),
+          linkForm: onCreate ? null : <LinkForm onAdd={addLink} />,
+        },
+        calendar: onCreate ? undefined : <CalendarCard events={panel.events} manage={{ onAdd: addEvent, onRemove: (eid) => void removeEvent(eid) }} />,
       }}
     />
-  );
-}
-
-function ContactForm({ panel }: { panel: ExpertPanel }) {
-  const { t } = useTranslation();
-  const [contact, setContact] = useState(panel.myContact);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<ApiErrorCode | null>(null);
-
-  async function save() {
-    setError(null);
-    setSaved(false);
-    try {
-      setContact((await api.expertContact(panel.competency.id, contact)).contact);
-      setSaved(true);
-    } catch (e) {
-      setError(errorCode(e));
-    }
-  }
-
-  return (
-    <fieldset className="space-y-2 rounded-2xl bg-[#eef3ff] p-4">
-      <legend className="px-1 text-lg font-extrabold">{t('competencies.expert.contactTitle')}</legend>
-      <label className="block">
-        <span className="mb-1 block font-semibold">{t('competencies.expert.contact')}</span>
-        <input className="field" name="contact" maxLength={TEXT_LIMITS.contact} value={contact} onChange={(e) => { setContact(e.target.value); setSaved(false); }} />
-      </label>
-      <button type="button" className="btn btn-primary !min-h-10 !py-2" onClick={() => void save()}>{t('competencies.expert.contactSave')}</button>
-      <p className="text-sm text-muted">{t('competencies.expert.contactHint')}</p>
-      {saved && <p role="status" className="font-bold text-teal-ink">✓ {t('competencies.expert.saved')}</p>}
-      {error && <p role="alert" className="font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
-    </fieldset>
   );
 }
 

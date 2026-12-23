@@ -116,11 +116,10 @@ async function chooseCompetency(page: Page, lang: Lang) {
 
   await page.getByRole('button', { name: d.competencies.choose }).first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('input[name=phone]').fill('12345');
-  await dialog.getByRole('button', { name: d.competencies.join.confirmJoin }).click();
-  await dialog.getByRole('alert').waitFor();
+  // телефон уже указан при регистрации: в окне записи его не спрашивают
+  await dialog.locator('[data-known-phone]').getByText('+7 701 123 45 67').waitFor();
+  check(!(await dialog.locator('input[name=phone]').count()), 'при записи снова спрашивают телефон');
   await shot(page, `${lang}-join-dialog`, false);
-  await dialog.locator('input[name=phone]').fill('+7 701 123 45 67');
   await dialog.getByRole('button', { name: d.competencies.join.confirmJoin }).click();
   await page.getByRole('heading', { name: d.course.title }).waitFor();
   check((await page.locator('nav[aria-label] a:visible').count()) >= 5, 'после выбора компетенции меню не открылось полностью');
@@ -131,6 +130,16 @@ async function register(page: Page, login: string, name: string, lang: Lang, rol
   await page.locator('input[name=fullName]').fill(name);
   await page.locator('input[name=login]').fill(login);
   await page.locator('input[name=password]').fill('correct-horse-1');
+  if (role === 'competitor') {
+    // телефон спрашивается при регистрации и только у конкурсанта; сначала неверный номер
+    await page.locator('input[name=phone]').fill('12345');
+    await page.getByRole('button', { name: d.auth.submitRegister }).click();
+    await page.getByRole('alert').waitFor();
+    await page.locator('input[name=phone]').fill('+7 701 123 45 67');
+  } else {
+    // эксперт тоже оставляет телефон: по нему с ним свяжутся записанные студенты
+    await page.locator('input[name=phone]').fill('+7 700 900 80 70');
+  }
   await page.getByRole('button', { name: d.auth.submitRegister }).click();
   if (role === 'competitor') await chooseCompetency(page, lang);
   await page.getByRole('heading', { name: d.course.title }).waitFor();
@@ -506,7 +515,7 @@ async function adminFlow(browser: Awaited<ReturnType<typeof chromium.launch>>, u
 
   const boss = await open();
   const created = await boss.context.request.post(`${BASE}/api/auth/register`, {
-    data: { login: 'admin.e2e', password: 'correct-horse-1', fullName: 'Админ Тестовый', role: 'expert' },
+    data: { login: 'admin.e2e', password: 'correct-horse-1', fullName: 'Админ Тестовый', role: 'expert', phone: '+7 700 000 00 01' },
   });
   check(created.ok(), 'не удалось зарегистрировать администратора');
   const cli = spawnSync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/admin.ts', 'admin.e2e'], {
@@ -599,6 +608,28 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   await dialog.getByRole('button', { name: ru.competencies.admin.unassign.replace('{{name}}', 'Әбілқайыр Нұрғиса Қайратұлы') }).waitFor();
   await shot(boss.page, 'admin-competency-experts', false);
   await dialog.getByRole('button', { name: ru.nav.close }).click();
+  // календарь подготовки и полезная ссылка сохраняются сразу
+  await boss.page.locator('input[name=day]').fill('2099-03-15');
+  await boss.page.locator('input[name=eventTitle]').fill('Отборочный этап');
+  await boss.page.getByRole('button', { name: ru.competencies.calendar.addButton, exact: true }).click();
+  await boss.page.locator('[data-event]', { hasText: 'Отборочный этап' }).waitFor();
+  // регулярные занятия: каждый понедельник и среду
+  await boss.page.getByRole('button', { name: ru.competencies.calendar.kindWeekly, exact: true }).click();
+  await boss.page.locator('[data-weekday="1"]').click();
+  await boss.page.locator('[data-weekday="3"]').click();
+  await boss.page.locator('input[name=timeFrom]').fill('16:00');
+  await boss.page.locator('input[name=timeTo]').fill('18:00');
+  await boss.page.locator('input[name=eventTitle]').fill('Тренировка в мастерской');
+  await boss.page.getByRole('button', { name: ru.competencies.calendar.addButton, exact: true }).click();
+  // занятие видно в понедельник и среду, во вторник — нет
+  await boss.page.locator('[data-day-tab="1"]').click();
+  await boss.page.locator('[data-weekly]', { hasText: 'Тренировка в мастерской' }).waitFor();
+  await boss.page.locator('[data-day-tab="2"]').click();
+  await boss.page.locator('[data-day-panel]').getByText(ru.competencies.calendar.dayEmpty).waitFor();
+  await boss.page.locator('input[name=url]').fill('https://developer.android.com/');
+  await boss.page.locator('input[name=linkTitle]').fill('Документация Android');
+  await boss.page.getByRole('button', { name: ru.competencies.links.addButton, exact: true }).click();
+  await boss.page.locator('[data-link]', { hasText: 'Документация Android' }).waitFor();
   // администратор правит страницу так же, как эксперт, и видит студентов
   await boss.page.goto(`${BASE}/admin/competencies`);
   await boss.page.getByRole('link', { name: ru.competencies.admin.page, exact: true }).first().click();
@@ -665,9 +696,7 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   await e.getByRole('heading', { name: kk.competencies.expert.title }).waitFor();
   await shot(e, 'kk-expert-page');
   await responsive(e, 'kk-expert-page');
-  await e.locator('input[name=contact]').fill('@expert_kz');
-  await e.getByRole('button', { name: kk.competencies.expert.contactSave, exact: true }).click();
-  await e.getByText(kk.competencies.expert.saved).first().waitFor();
+  check(!(await e.locator('input[name=contact]').count()), 'у эксперта осталось отдельное поле контакта');
   await e.locator('textarea').first().fill('Направления подготовки:\n1. Чертежи\n2. Расчёты');
   await e.getByRole('button', { name: kk.common.save, exact: true }).click();
   await e.getByText(kk.competencies.expert.saved).first().waitFor();
@@ -703,15 +732,22 @@ async function competencyFlow(browser: Awaited<ReturnType<typeof chromium.launch
   check((await card.getByText('Әбілқайыр Нұрғиса Қайратұлы').count()) > 0, 'в карточке не видно эксперта');
   await card.getByRole('button', { name: ru.competencies.switchTo }).click();
   const join = s.getByRole('dialog');
-  check((await join.locator('input[name=phone]').inputValue()).startsWith('+7 701'), 'телефон не подставлен при смене');
+  check(Boolean(await join.locator('[data-known-phone]').count()), 'при смене не показан телефон из профиля');
   await join.getByText(/перестанут быть доступны/).waitFor();
   await shot(s, 'competencies-change-dialog', false);
   await join.getByRole('button', { name: ru.competencies.join.confirmChange }).click();
   await s.getByRole('heading', { name }).waitFor();
   await s.getByText(ru.competencies.joined).waitFor();
   await s.getByText(/Чертежи/).waitFor();
+  // студент видит календарь со счётчиком дней и ссылку в материалах
+  await s.locator('[data-event]', { hasText: 'Отборочный этап' }).waitFor();
+  await s.locator('[data-day-tab="3"]').click();
+  await s.locator('[data-weekly]', { hasText: '16:00–18:00' }).waitFor();
+  const link = s.locator('[data-link] a', { hasText: 'Документация Android' });
+  check((await link.getAttribute('href')) === 'https://developer.android.com/', 'ссылка в материалах ведёт не туда');
+  check((await link.getAttribute('rel'))?.includes('noopener') === true, 'внешняя ссылка без noopener');
   const reach = s.getByRole('link', { name: ru.competencies.reach });
-  check((await reach.getAttribute('href')) === 'https://t.me/expert_kz', 'кнопка «Связаться с экспертом» ведёт не в Telegram эксперта');
+  check((await reach.getAttribute('href')) === 'tel:+77009008070', 'кнопка «Связаться с экспертом» не звонит на телефон эксперта');
   const [file] = await Promise.all([
     s.waitForEvent('download', { timeout: 20_000 }),
     s.getByRole('link', { name: ru.competencies.download }).click(),

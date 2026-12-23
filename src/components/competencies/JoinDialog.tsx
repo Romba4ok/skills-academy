@@ -24,7 +24,9 @@ function JoinForm({ target, current, onClose }: { target: Competency; current: {
   const { lang } = useLang();
   const { state, apply } = useStore();
   const navigate = useNavigate();
-  const [phone, setPhone] = useState(state?.competency ? formatPhone(state.competency.phone) : '+7 ');
+  // телефон указан при регистрации; спрашиваем только у прежних аккаунтов, где его нет
+  const known = state?.phone ?? null;
+  const [phone, setPhone] = useState('+7 ');
   const [error, setError] = useState<ApiErrorCode | null>(null);
   const [busy, setBusy] = useState(false);
   const first = !state?.competency;
@@ -34,7 +36,7 @@ function JoinForm({ target, current, onClose }: { target: Competency; current: {
     setBusy(true);
     setError(null);
     try {
-      apply(await api.chooseCompetency(target.id, phone));
+      apply(await api.chooseCompetency(target.id, known ? undefined : phone));
       onClose();
       navigate(first ? '/course' : `/competencies/${target.id}`);
     } catch (e) {
@@ -52,12 +54,18 @@ function JoinForm({ target, current, onClose }: { target: Competency; current: {
           {t('competencies.join.changeWarn', { from: pickText(current.name, lang) })}
         </p>
       )}
-      <label className="block">
-        <span className="mb-1 block font-semibold">{t('competencies.join.phone')}</span>
-        <input className="field" name="phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={(e) => setPhone(e.target.value)} />
-        <span className="mt-1 block text-sm text-muted">{t('competencies.join.phoneHint')}</span>
-      </label>
-      <p className="text-sm text-muted">{t('competencies.join.privacy')}</p>
+      {known ? (
+        <p data-known-phone className="rounded-xl bg-[#eef3ff] p-3">
+          {t('competencies.join.phoneKnown', { phone: formatPhone(known) })}
+        </p>
+      ) : (
+        <label className="block">
+          <span className="mb-1 block font-semibold">{t('competencies.join.phone')}</span>
+          <input className="field" name="phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <span className="mt-1 block text-sm text-muted">{t('competencies.join.phoneHint')}</span>
+        </label>
+      )}
+      {!known && <p className="text-sm text-muted">{t('competencies.join.privacy')}</p>}
       {error && <p role="alert" className="rounded-xl bg-[#ffe9e6] p-3 font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
       <div className="flex flex-wrap justify-end gap-3">
         <button type="button" className="btn btn-ghost" onClick={onClose}>{t('common.cancel')}</button>

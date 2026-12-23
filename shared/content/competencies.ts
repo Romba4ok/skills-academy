@@ -293,4 +293,7 @@ export const PHOTO_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
 export const isFileKind = (value: unknown): value is (typeof FILE_KINDS)[number] => (FILE_KINDS as readonly unknown[]).includes(value);
 export const FILE_ACCEPT = Object.keys(FILE_TYPES).map((e) => `.${e}`).join(',');
 
-export const TEXT_LIMITS = { name: 100, short: 200, intro: 4000, description: 300, phone: 15, contact: 100 } as const;
+/** Не больше стольких дат в календаре и ссылок в материалах одной компетенции. */
+export const LIST_LIMITS = { events: 30, links: 30 } as const;
+
+export const TEXT_LIMITS = { name: 100, short: 200, intro: 4000, description: 300, phone: 15, contact: 100, event: 120, link: 120, url: 500 } as const;

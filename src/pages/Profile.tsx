@@ -1,4 +1,4 @@
-import { ArrowRight, LogOut } from 'lucide-react';
+import { ArrowRight, LogOut, Trash2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { PasswordForm } from '../components/PasswordForm';
 import { useState, type FormEvent } from 'react';
@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { EXCELLENT_PERCENT, percentOf } from '../../shared/config';
 import { ACHIEVEMENTS, ROLES, type ApiErrorCode } from '../../shared/types';
 import { Badge } from '../components/art';
-import { LangSwitch, Reveal } from '../components/ui';
+import { LangSwitch, Modal, Reveal } from '../components/ui';
 import { formatDate, useLang } from '../i18n';
 import { formatPhone, pickText } from '../lib/competency';
 import { api, errorCode, type State } from '../lib/api';
@@ -77,6 +77,7 @@ export default function Profile() {
           {saved && <span role="status" className="pb-3 font-bold text-teal-ink">✓ {t('common.saved')}</span>}
         </form>
         <p><span className="font-semibold">{t('profile.login')}:</span> {user.login}</p>
+        {user.role && <PhoneForm expert={user.role === 'expert'} />}
         {/* программа выбирается один раз, при регистрации, и в профиле не меняется */}
         {user.role && <p><span className="font-semibold">{t('profile.program')}:</span> {t(`roles.${user.role}`)}</p>}
         <div className="flex items-center gap-3"><span className="font-semibold">{t('nav.language')}</span><LangSwitch /></div>
@@ -120,17 +121,36 @@ export default function Profile() {
       <button type="button" className="btn btn-ghost" onClick={() => void logout()}>
         <LogOut size={18} aria-hidden />{t('profile.logout')}
       </button>
+
+      {!user.isAdmin && <DeleteAccount />}
     </div>
   );
 }
 
-/** Компетенция студента и его телефон: номер можно поменять, не меняя компетенцию. */
+/** Компетенция конкурсанта: название, дата записи и ссылка на страницу. */
 function CompetencyCard() {
   const { t } = useTranslation();
   const { lang } = useLang();
-  const { state, apply } = useStore();
+  const { state } = useStore();
   const mine = state!.competency!;
-  const [phone, setPhone] = useState(formatPhone(mine.phone));
+  return (
+    <Reveal delay={0.04} className="card flex flex-wrap items-center justify-between gap-3 p-6">
+      <div className="min-w-0">
+        <h2 className="text-xl font-extrabold">{t('nav.expert')}</h2>
+        <p className="mt-1 font-bold text-brand-strong [overflow-wrap:anywhere]">{pickText(mine.name, lang)}</p>
+        <p className="text-sm text-muted">{t('profile.joinedAt', { date: formatDate(mine.joinedAt, lang) })}</p>
+      </div>
+      <Link to={`/competencies/${mine.id}`} className="btn btn-ghost !min-h-10 !py-2">{t('profile.openCompetency')}<ArrowRight size={17} aria-hidden /></Link>
+    </Reveal>
+  );
+}
+
+/** Телефон для связи (конкурсанта — с экспертами, эксперта — со студентами): указан при регистрации, меняется здесь. */
+function PhoneForm({ expert }: { expert: boolean }) {
+  const { t } = useTranslation();
+  const { state, apply } = useStore();
+  const current = state!.phone;
+  const [phone, setPhone] = useState(current ? formatPhone(current) : '+7 ');
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ApiErrorCode | null>(null);
   const [busy, setBusy] = useState(false);
@@ -140,7 +160,7 @@ function CompetencyCard() {
     setBusy(true);
     setError(null);
     try {
-      apply(await api.chooseCompetency(mine.id, phone));
+      apply(await api.updatePhone(phone));
       setSaved(true);
     } catch (e) {
       setError(errorCode(e));
@@ -149,25 +169,70 @@ function CompetencyCard() {
   }
 
   return (
-    <Reveal delay={0.04} className="card space-y-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-xl font-extrabold">{t('nav.expert')}</h2>
-          <p className="mt-1 font-bold text-brand-strong [overflow-wrap:anywhere]">{pickText(mine.name, lang)}</p>
-          <p className="text-sm text-muted">{t('profile.joinedAt', { date: formatDate(mine.joinedAt, lang) })}</p>
-        </div>
-        <Link to={`/competencies/${mine.id}`} className="btn btn-ghost !min-h-10 !py-2">{t('profile.openCompetency')}<ArrowRight size={17} aria-hidden /></Link>
-      </div>
-      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-3">
+    <form onSubmit={(e) => void submit(e)} className="space-y-2">
+      <div className="flex flex-wrap items-end gap-3">
         <label className="min-w-60 flex-1">
           <span className="mb-1 block font-semibold">{t('competencies.join.phone')}</span>
           <input className="field" name="phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={(e) => { setPhone(e.target.value); setSaved(false); }} />
         </label>
-        <button type="submit" className="btn btn-primary" disabled={busy || phone.replace(/[^\d+]/g, '') === mine.phone}>{t('common.save')}</button>
+        <button type="submit" className="btn btn-primary" disabled={busy || phone.replace(/[^\d+]/g, '') === current}>{t('common.save')}</button>
         {saved && <span role="status" className="pb-3 font-bold text-teal-ink">✓ {t('common.saved')}</span>}
-      </form>
-      <p className="text-sm text-muted">{t('competencies.join.privacy')}</p>
+      </div>
+      <p className="text-sm text-muted">{t(expert ? 'profile.phoneExpert' : 'competencies.join.privacy')}</p>
       {error && <p role="alert" className="rounded-xl bg-[#ffe9e6] p-3 font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
-    </Reveal>
+    </form>
+  );
+}
+
+/** Удаление своего аккаунта навсегда: подтверждается паролем. */
+function DeleteAccount() {
+  const { t } = useTranslation();
+  const { state } = useStore();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<ApiErrorCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const certificates = state!.certificates.length;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteMe(password);
+      // полная перезагрузка: ни сеанса, ни данных в памяти не остаётся
+      window.location.assign('/');
+    } catch (e) {
+      setError(errorCode(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-3xl border-[1.5px] border-[#f3c4bd] bg-[#fff8f6] p-6" aria-labelledby="delete-me-title">
+      <h2 id="delete-me-title" className="text-lg font-extrabold text-[#a3261b]">{t('profile.delete.title')}</h2>
+      <p className="mt-1 text-sm text-ink/80">{t('profile.delete.lead')}</p>
+      <button type="button" className="btn mt-3 !bg-[#a3261b] text-white" onClick={() => { setOpen(true); setPassword(''); setError(null); }}>
+        <Trash2 size={18} aria-hidden />{t('profile.delete.button')}
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} label={t('profile.delete.title')}>
+        {open && (
+          <form onSubmit={(e) => void submit(e)} className="space-y-4 p-1">
+            <h2 className="text-2xl font-extrabold">{t('profile.delete.ask')}</h2>
+            <p>{t('profile.delete.what')}</p>
+            {certificates > 0 && <p className="rounded-xl bg-[#fff0dc] p-3 font-semibold">{t('profile.delete.certificates', { n: certificates })}</p>}
+            <label className="block">
+              <span className="mb-1 block font-semibold">{t('profile.delete.password')}</span>
+              <input className="field" name="deletePassword" type="password" autoComplete="current-password" required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+            {error && <p role="alert" className="rounded-xl bg-[#ffe9e6] p-3 font-semibold text-[#a3261b]">{t(`errors.${error}`)}</p>}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>{t('common.cancel')}</button>
+              <button type="submit" className="btn !bg-[#a3261b] text-white" disabled={busy || !password}>{t('profile.delete.confirm')}</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </section>
   );
 }

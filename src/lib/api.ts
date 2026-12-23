@@ -5,6 +5,8 @@ import type {
   ApiErrorCode,
   Competency,
   PublicCompetency,
+  CompetencyEvent,
+  CompetencyLink,
   PublicCompetencyDetail,
   CompetencyDetail,
   CompetencyFile,
@@ -97,7 +99,7 @@ export interface Verification {
 
 export const api = {
   me: () => request<State>('GET', '/me'),
-  register: (body: { login: string; password: string; fullName: string; role: Role }) =>
+  register: (body: { login: string; password: string; fullName: string; role: Role; phone?: string }) =>
     request<State>('POST', '/auth/register', body),
   login: (body: { login: string; password: string }) => request<State>('POST', '/auth/login', body),
   logout: () => request<{ ok: true }>('POST', '/auth/logout'),
@@ -108,6 +110,11 @@ export const api = {
   adminPeople: (filter: { from: string; to: string; role: StatsRole }) =>
     request<Person[]>('GET', `/admin/people?${new URLSearchParams(filter)}`),
   adminUser: (id: string) => request<AdminUserDetail>('GET', `/admin/users/${encodeURIComponent(id)}`),
+  adminDeleteCompetency: (id: string, confirm: string) => request<{ ok: true }>('DELETE', `/admin/competencies/${encodeURIComponent(id)}`, { confirm }),
+  adminDeleteUser: (id: string, confirm: string) => request<{ ok: true }>('DELETE', `/admin/users/${encodeURIComponent(id)}`, { confirm }),
+  adminChangeRole: (id: string, role: Role) => request<AdminUserDetail>('PATCH', `/admin/users/${encodeURIComponent(id)}/role`, { role }),
+  adminSetCompetency: (id: string, competencyId: string, phone: string) =>
+    request<AdminUserDetail>('PUT', `/admin/users/${encodeURIComponent(id)}/competency`, { competencyId, phone }),
   adminResetPassword: (id: string) => request<{ password: string }>('POST', `/admin/users/${encodeURIComponent(id)}/password`),
   quiz: (role: Role, lessonId: string) => request<Question[]>('GET', `/lessons/${role}/${lessonId}/quiz`),
   checkQuiz: (role: Role, lessonId: string, answers: Record<string, string>) =>
@@ -119,13 +126,20 @@ export const api = {
   submitAttempt: (id: string, answers: Record<string, string>) =>
     request<{ attempt: ExamAttempt; state: State }>('POST', `/exam/attempts/${id}/submit`, { answers }),
   publicCompetencies: () => request<PublicCompetency[]>('GET', '/public/competencies'),
+  expertAddEvent: (id: string, body: { day?: string; weekdays?: number[]; time?: { from: string; to: string | null } | null; title: L }) => request<CompetencyEvent>('POST', `/expert/competencies/${encodeURIComponent(id)}/events`, body),
+  expertDeleteEvent: (id: string, eventId: string) => request<{ ok: true }>('DELETE', `/expert/competencies/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}`),
+  expertAddLink: (id: string, body: { title: string; url: string; description: string }) =>
+    request<CompetencyLink>('POST', `/expert/competencies/${encodeURIComponent(id)}/links`, body),
+  expertDeleteLink: (id: string, linkId: string) => request<{ ok: true }>('DELETE', `/expert/competencies/${encodeURIComponent(id)}/links/${encodeURIComponent(linkId)}`),
   publicCompetency: (id: string) => request<PublicCompetencyDetail>('GET', `/public/competencies/${encodeURIComponent(id)}`),
   competencies: () => request<Competency[]>('GET', '/competencies'),
   competency: (id: string) => request<CompetencyDetail>('GET', `/competencies/${encodeURIComponent(id)}`),
-  chooseCompetency: (competencyId: string, phone: string) => request<State>('PUT', '/me/competency', { competencyId, phone }),
+  // телефон берётся из профиля; передаётся, только если его ещё нет
+  chooseCompetency: (competencyId: string, phone?: string) => request<State>('PUT', '/me/competency', { competencyId, phone }),
+  deleteMe: (password: string) => request<{ ok: true }>('DELETE', '/me', { password }),
+  updatePhone: (phone: string) => request<State>('PUT', '/me/phone', { phone }),
   expertPanel: (id: string) => request<ExpertPanel>('GET', `/expert/competencies/${encodeURIComponent(id)}`),
   expertSave: (id: string, body: { short: L; intro: L }) => request<Competency>('PUT', `/expert/competencies/${encodeURIComponent(id)}`, body),
-  expertContact: (id: string, contact: string) => request<{ contact: string }>('PUT', `/expert/competencies/${encodeURIComponent(id)}/contact`, { contact }),
   expertUpload: (id: string, file: File, meta: { year: string; kind: FileKind; description: string }) =>
     upload(`/expert/competencies/${encodeURIComponent(id)}/files`, file, meta),
   expertDeleteFile: (id: string, fileId: string) =>
